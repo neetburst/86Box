@@ -71,6 +71,12 @@
 
 #define CONFIG_MAC          (0 | CONFIG_TYPE_MAC)        /* N/A */
 
+/* UI-only markers. Use an empty name and put the title in description.
+   CONFIG_TAB starts a page. Settings before the first tab go under General.
+   CONFIG_GROUP starts a group that ends at the next group or tab. */
+#define CONFIG_GROUP        (5 << CONFIG_SHIFT)
+#define CONFIG_TAB          (1 | CONFIG_GROUP)
+
 #define CONFIG_SUBTYPE_MASK (CONFIG_IS_STRING - 1)
 
 #define CONFIG_DEP          (16 << CONFIG_SHIFT)

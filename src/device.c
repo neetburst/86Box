@@ -788,23 +788,14 @@ device_get_bios_file(const device_t *dev, const char *internal_name, unsigned in
 int
 device_has_config(const device_t *dev)
 {
-    int                    c = 0;
-    const device_config_t *config;
-
-    if (dev == NULL)
+    if (dev == NULL || dev->config == NULL)
         return 0;
 
-    if (dev->config == NULL)
-        return 0;
+    for (const device_config_t *config = dev->config; config->type != CONFIG_END; ++config)
+        if (config->type != CONFIG_GROUP && config->type != CONFIG_TAB)
+            return 1;
 
-    config = dev->config;
-
-    while (config->type != CONFIG_END) {
-        c++;
-        config++;
-    }
-
-    return (c > 0) ? 1 : 0;
+    return 0;
 }
 
 const char *

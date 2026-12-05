@@ -30,10 +30,14 @@
 #include <86box/sound.h>
 #include <86box/snd_ad1848.h>
 #include <86box/plat_fallthrough.h>
+#include <86box/filters.h>
 
 #define CS4231 0x80
 #define CS4232 0x02
 #define CS4236 0x03
+
+#define AD1848_REC_SAFEFTY_MARGIN 4096
+#define AD1848_REC_MAX_MARGIN (AD1848_REC_SAFEFTY_MARGIN * 2)
 
 #ifdef ENABLE_AD1848_LOG
 int ad1848_do_log = ENABLE_AD1848_LOG;
@@ -104,6 +108,48 @@ ad1848_updatevolmask(ad1848_t *ad1848)
     ad1848_log("AD1848: updatevolmask(%02X)\n", ad1848->wave_vol_mask);
 }
 
+double low_fir_ad1848_coef[SB16_NCoef];
+
+static __inline double
+sinc(double x)
+{
+    return sin(M_PI * x) / (M_PI * x);
+}
+
+static void
+recalc_ad1848_filter(const int playback_freq, void *priv)
+{
+    ad1848_t *ad1848 = (ad1848_t *) priv;
+
+    /* Cutoff frequency = playback * 0.45 (AD1848)/playback * 0.4 (later chips) */
+    int          n;
+    /* The host rate follows the playback rate, so there is nothing above the cutoff to remove. */
+    const double fC = (ad1848->type == AD1848_TYPE_DEFAULT) ? 0.45 : 0.4;
+
+    (void) playback_freq;
+
+    for (n = 0; n < SB16_NCoef; n++) {
+        /* Blackman window */
+        const double w = 0.42 - (0.5 * cos((2.0 * n * M_PI) / (double) (SB16_NCoef - 1))) +
+                     (0.08 * cos((4.0 * n * M_PI) / (double) (SB16_NCoef - 1)));
+        /* Sinc filter */
+        const double h = sinc(2.0 * fC * ((double) n - ((double) (SB16_NCoef - 1) / 2.0)));
+
+        /* Create windowed-sinc filter */
+        low_fir_ad1848_coef[n] = w * h;
+    }
+
+    low_fir_ad1848_coef[(SB16_NCoef - 1) / 2] = 1.0;
+
+    double gain = 0.0;
+    for (n = 0; n < SB16_NCoef; n++)
+        gain += low_fir_ad1848_coef[n];
+
+    /* Normalise filter, to produce unity gain */
+    for (n = 0; n < SB16_NCoef; n++)
+        low_fir_ad1848_coef[n] /= gain;
+}
+
 static double
 ad1848_get_default_freq(ad1848_t *ad1848)
 {
@@ -139,6 +185,7 @@ ad1848_get_default_freq(ad1848_t *ad1848)
             break;
     }
 
+    recalc_ad1848_filter(freq, ad1848);
     ad1848_log("AD1848: Frequency %f through default path\n", freq);
 
     return freq;
@@ -220,6 +267,7 @@ ad1848_updatefreq(ad1848_t *ad1848)
                     break;
             }
 
+            recalc_ad1848_filter(freq, ad1848);
             ad1848_log("AD1848: Frequency %f through CS4236B+ path\n", freq);
         } else if (ad1848->regs[22] & 0x80) {
             const uint8_t set = (ad1848->regs[22] >> 1) & 0x3f;
@@ -239,6 +287,7 @@ ad1848_updatefreq(ad1848_t *ad1848)
                     break;
             }
 
+            recalc_ad1848_filter(freq, ad1848);
             ad1848_log("AD1848: Frequency %f through CS4232+ path\n", freq);
         } else
             freq = ad1848_get_default_freq(ad1848);
@@ -248,6 +297,7 @@ ad1848_updatefreq(ad1848_t *ad1848)
         else {
             uint32_t pcs = (ad1848->regs[8] & 1) ? 16934400.0 : 24576000.0;
             freq = pcs / (16 * (48+ad1848->regs[29]));
+            recalc_ad1848_filter(freq, ad1848);
         }
         rec_freq = ad1848_get_default_rec_freq(ad1848);
     } else
@@ -339,6 +389,9 @@ ad1848_read(uint16_t addr, void *priv)
 
         case 2:
             ret = ad1848->status;
+            /* PRDY: the playback PIO data register can take a sample */
+            if (ad1848->fifo_enable && !fifo_get_full(ad1848->play_fifo))
+                ret |= 0x02;
             if (ad1848->regs[11] & 0xc0) {
                 ret |= 0x10;
                 ad1848->regs[11] &= 0x3f;
@@ -413,7 +466,8 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
                         ad1848->adpcm_pos = 0;
                         ad1848->adpcm_predictor[0] = ad1848->adpcm_predictor[1] = 0;
                         ad1848->adpcm_step_index[0] = ad1848->adpcm_step_index[1] = 0;
-                        ad1848->dma_ff = 0;
+                        ad1848->rec_dma_ff = 0;
+                        memset(ad1848->record_buffer, 0, sizeof(ad1848->record_buffer));
                         if (!ad1848->iw_mode3) {
                             if (ad1848->timer_latch)
                                 timer_set_delay_u64(&ad1848->rec_timer_count, ad1848->timer_latch);
@@ -634,6 +688,10 @@ readonly_x:
                     if ((ad1848->type != AD1848_TYPE_CS4232) && (ad1848->type != AD1848_TYPE_CS4236) && (ad1848->type != AD1848_TYPE_INTERWAVE))
                         goto readonly_i;
                     break;
+                case 28:
+                    if (ad1848->type == AD1848_TYPE_INTERWAVE)
+                        updatefreq = 1;
+                    break;
                 case 29:
                     if ((ad1848->type != AD1848_TYPE_CS4232) && (ad1848->type != AD1848_TYPE_CS4236) && (ad1848->type != AD1848_TYPE_INTERWAVE))
                         goto readonly_i;
@@ -667,6 +725,9 @@ readonly_i:
             return;
 
         case 2:
+            /* A status write acknowledges the interrupt and deasserts INT. */
+            if (ad1848->status & 0x01)
+                picintc(1 << ad1848->irq);
             ad1848->status &= 0xfe;
             ad1848->regs[24] &= 0x0f;
             break;
@@ -684,6 +745,21 @@ readonly_i:
 }
 
 void
+ad1848_update_cd_vol(ad1848_t *ad1848)
+{
+    if (ad1848->cd_vol_reg > -1) {
+        if (ad1848->regs[ad1848->cd_vol_reg] & 0x80)
+            ad1848->cd_vol_l = 0;
+        else
+            ad1848->cd_vol_l = ad1848_vols_5bits_aux_gain[ad1848->regs[ad1848->cd_vol_reg] & 0x1f];
+        if (ad1848->regs[ad1848->cd_vol_reg + 1] & 0x80)
+            ad1848->cd_vol_r = 0;
+        else
+            ad1848->cd_vol_r = ad1848_vols_5bits_aux_gain[ad1848->regs[ad1848->cd_vol_reg + 1] & 0x1f];
+    }
+}
+
+void
 ad1848_speed_changed(ad1848_t *ad1848)
 {
     ad1848->timer_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) ad1848->freq));
@@ -694,7 +770,9 @@ ad1848_speed_changed(ad1848_t *ad1848)
 void
 ad1848_update(ad1848_t *ad1848)
 {
-    for (; ad1848->pos < sound_pos_global; ad1848->pos++) {
+    const int clk = SOUND_CLOCK(ad1848->clock, sound_pos_global);
+
+    for (; ad1848->pos < clk; ad1848->pos++) {
         ad1848->buffer[ad1848->pos * 2]     = ad1848->out_l;
         ad1848->buffer[ad1848->pos * 2 + 1] = ad1848->out_r;
     }
@@ -712,6 +790,25 @@ ad1848_process_mulaw(uint8_t byte)
     else if (temp < -32768)
         return -32768;
     return (int16_t) temp;
+}
+
+static uint8_t
+ad1848_encode_mulaw(int16_t sample)
+{
+    uint8_t sign = 0x00;
+    uint16_t mask = 0x1000;
+    uint8_t position = 12;
+    uint8_t lsb = 0;
+    if (sample < 0) {
+        sample = -sample;
+        sign = 0x80;
+    }
+    sample += 33;
+    if (sample > 0x1fff)
+        sample = 0x1fff;
+    for (; ((sample & mask) != mask && position >= 5); mask >>= 1, position--);
+    lsb = (sample >> (position - 4)) & 0x0f;
+    return (~(sign | ((position - 5) << 4) | lsb));
 }
 
 static int16_t
@@ -735,6 +832,24 @@ ad1848_process_alaw(uint8_t byte)
             break;
     }
     return (int16_t) ((byte & 0x80) ? dec : -dec);
+}
+
+static uint8_t
+ad1848_encode_alaw(int16_t sample)
+{
+    uint16_t mask = 0x800;
+    uint8_t sign = 0x00;
+    uint8_t position = 11;
+    uint8_t lsb = 0;
+    if (sample < 0) {
+        sample = -sample;
+        sign = 0x80;
+    }
+    if (sample > 0xfff)
+        sample = 0xfff;
+    for (; ((sample & mask) != mask && position >= 5); mask >>= 1, position--);
+    lsb = (sample >> ((position == 4) ? 1 : (position - 4))) & 0x0f;
+    return (sign | ((position - 4) << 4) | lsb) ^ 0x55;
 }
 
 static uint32_t
@@ -796,12 +911,25 @@ ad1848_process_adpcm(ad1848_t *ad1848, int channel)
 }
 
 static void
+ad1848_record_resync(ad1848_t *ad1848)
+{
+    int pos = (ad1848->record_pos_write_mic - AD1848_REC_SAFEFTY_MARGIN) & 0xFFFF;
+
+    ad1848->record_pos_read = pos;
+
+    for (int i = 0; i < AD1848_REC_SAFEFTY_MARGIN; i++) {
+        ad1848->record_buffer[pos] = 0;
+        pos                     = (pos + 1) & 0xFFFF;
+    }
+}
+
+static void
 ad1848_input_poll(void *priv)
 {
     ad1848_t *ad1848 = (ad1848_t *) priv;
 
     uint8_t mode2_en   = ((ad1848->regs[12] & 0x40) && (ad1848->type >= AD1848_TYPE_CS4231)) || ((ad1848->type == AD1848_TYPE_OPTI930) && (ad1848->opti930_mode2));
-    uint8_t fullduplex = mode2_en && !(ad1848->regs[9] & 0x04);
+    uint8_t fullduplex = mode2_en && !(ad1848->regs[9] & 0x04) && !(ad1848->dma2 == 4);
     uint8_t channel    = fullduplex ? ad1848->dma2 : ad1848->dma;
     uint8_t rec_format = mode2_en ? (ad1848->regs[28] & ad1848->fmt_mask) : (ad1848->regs[8] & ad1848->fmt_mask);
 
@@ -818,75 +946,107 @@ ad1848_input_poll(void *priv)
     }
 
     if (ad1848->rec_enable) {
+        const int diff = (int) (int16_t) (ad1848->record_pos_write_mic - ad1848->record_pos_read);
+        if ((diff <= 0) || (diff > AD1848_REC_MAX_MARGIN))
+            ad1848_record_resync(ad1848);
 
         switch (rec_format) {
             case 0x00: /* Mono, 8-bit PCM */
-                if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
-                else
-                    dma_channel_write(channel, 0x00);
+                if ((channel >= 4) && ad1848->rec_dma_ff) {
+                    ad1848->rec_dma_data |= (ad1848->record_buffer[ad1848->record_pos_read] & 0xff00);
+                    ad1848->rec_dma_data ^= 0x8080;
+                    dma_channel_write(channel, ad1848->rec_dma_data);
+                } else if ((channel >= 4) && !ad1848->rec_dma_ff)
+                    ad1848->rec_dma_data = ((ad1848->record_buffer[ad1848->record_pos_read] >> 8) & 0xff);
+                else if (channel <= 3)
+                    dma_channel_write(channel, (ad1848->record_buffer[ad1848->record_pos_read] >> 8) ^ 0x80);
+                ad1848->record_pos_read += 2;
+                ad1848->rec_dma_ff = !ad1848->rec_dma_ff;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0x10: /* Stereo, 8-bit PCM */
                 if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
+                    dma_channel_write(channel, (((ad1848->record_buffer[ad1848->record_pos_read] >> 8) & 0xff) | (ad1848->record_buffer[ad1848->record_pos_read + 1] & 0xff00)) ^ 0x8080);
                 else {
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
+                    dma_channel_write(channel, (ad1848->record_buffer[ad1848->record_pos_read] >> 8) ^ 0x80);
+                    dma_channel_write(channel, (ad1848->record_buffer[ad1848->record_pos_read + 1] >> 8) ^ 0x80);
                 }
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0x20: /* Mono, 8-bit Mu-Law */
-                if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
-                else
-                    dma_channel_write(channel, 0x00);
+                if ((channel >= 4) && ad1848->rec_dma_ff) {
+                    ad1848->rec_dma_data |= (ad1848_encode_mulaw(ad1848->record_buffer[ad1848->record_pos_read]) << 8);
+                    dma_channel_write(channel, ad1848->rec_dma_data);
+                } else if ((channel >= 4) && !ad1848->rec_dma_ff)
+                    ad1848->rec_dma_data = ad1848_encode_mulaw(ad1848->record_buffer[ad1848->record_pos_read]);
+                else if (channel <= 3)
+                    dma_channel_write(channel, ad1848_encode_mulaw(ad1848->record_buffer[ad1848->record_pos_read]));
+                ad1848->record_pos_read += 2;
+                ad1848->rec_dma_ff = !ad1848->rec_dma_ff;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0x30: /* Stereo, 8-bit Mu-Law */
                 if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
+                    dma_channel_write(channel, ad1848_encode_mulaw(ad1848->record_buffer[ad1848->record_pos_read]) | (ad1848_encode_mulaw(ad1848->record_buffer[ad1848->record_pos_read + 1]) << 8));
                 else {
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
+                    dma_channel_write(channel, ad1848_encode_mulaw(ad1848->record_buffer[ad1848->record_pos_read]));
+                    dma_channel_write(channel, ad1848_encode_mulaw(ad1848->record_buffer[ad1848->record_pos_read + 1]));
                 }
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0x40: /* Mono, 16-bit PCM little endian */
                 if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read]);
                 else {
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] & 0xff);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] >> 8);
                 }
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0x50: /* Stereo, 16-bit PCM little endian */
                 if (channel >= 4) {
-                    dma_channel_write(channel, 0x0000);
-                    dma_channel_write(channel, 0x0000);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read]);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read + 1]);
                 } else {
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] & 0xff);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] >> 8);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read + 1] & 0xff);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read + 1] >> 8);
                 }
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0x60: /* Mono, 8-bit A-Law */
-                if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
-                else
-                    dma_channel_write(channel, 0x00);
+                if ((channel >= 4) && ad1848->rec_dma_ff) {
+                    ad1848->rec_dma_data |= (ad1848_encode_alaw(ad1848->record_buffer[ad1848->record_pos_read]) << 8);
+                    dma_channel_write(channel, ad1848->rec_dma_data);
+                } else if ((channel >= 4) && !ad1848->rec_dma_ff)
+                    ad1848->rec_dma_data = ad1848_encode_alaw(ad1848->record_buffer[ad1848->record_pos_read]);
+                else if (channel <= 3)
+                    dma_channel_write(channel, ad1848_encode_alaw(ad1848->record_buffer[ad1848->record_pos_read]));
+                ad1848->record_pos_read += 2;
+                ad1848->rec_dma_ff = !ad1848->rec_dma_ff;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0x70: /* Stereo, 8-bit A-Law */
                 if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
+                    dma_channel_write(channel, ad1848_encode_alaw(ad1848->record_buffer[ad1848->record_pos_read]) | (ad1848_encode_alaw(ad1848->record_buffer[ad1848->record_pos_read + 1]) << 8));
                 else {
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
+                    dma_channel_write(channel, ad1848_encode_alaw(ad1848->record_buffer[ad1848->record_pos_read]));
+                    dma_channel_write(channel, ad1848_encode_alaw(ad1848->record_buffer[ad1848->record_pos_read + 1]));
                 }
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
                 /* 0x80 and 0x90 reserved */
@@ -894,38 +1054,48 @@ ad1848_input_poll(void *priv)
             case 0xa0: /* Mono, 4-bit ADPCM */
                 if (channel >= 4)
                     dma_channel_write(channel, 0x0000);
-                else
-                    dma_channel_write(channel, 0x00);
+                else {
+                    if (ad1848->adpcm_pos & 1)
+                        dma_channel_write(channel, 0x00);
+                }
+                ad1848->adpcm_pos++;
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0xb0: /* Stereo, 4-bit ADPCM */
                 if (channel >= 4)
                     dma_channel_write(channel, 0x0000);
-                else {
+                else
                     dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
-                }
+                ad1848->adpcm_pos++;
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0xc0: /* Mono, 16-bit PCM big endian */
                 if (channel >= 4)
-                    dma_channel_write(channel, 0x0000);
+                    dma_channel_write(channel, ((ad1848->record_buffer[ad1848->record_pos_read] & 0xff) << 8) | (ad1848->record_buffer[ad1848->record_pos_read] >> 8));
                 else {
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] >> 8);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] & 0xff);
                 }
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
             case 0xd0: /* Stereo, 16-bit PCM big endian */
                 if (channel >= 4) {
-                    dma_channel_write(channel, 0x0000);
-                    dma_channel_write(channel, 0x0000);
+                    dma_channel_write(channel, ((ad1848->record_buffer[ad1848->record_pos_read] & 0xff) << 8) | (ad1848->record_buffer[ad1848->record_pos_read] >> 8));
+                    dma_channel_write(channel, ((ad1848->record_buffer[ad1848->record_pos_read + 1] & 0xff) << 8) | (ad1848->record_buffer[ad1848->record_pos_read + 1] >> 8));
                 } else {
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
-                    dma_channel_write(channel, 0x00);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] >> 8);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read] & 0xff);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read + 1] >> 8);
+                    dma_channel_write(channel, ad1848->record_buffer[ad1848->record_pos_read + 1] & 0xff);
                 }
+                ad1848->record_pos_read += 2;
+                ad1848->record_pos_read &= 0xFFFF;
                 break;
 
                 /* 0xe0 and 0xf0 reserved */
@@ -978,7 +1148,8 @@ ad1848_pio_poll(void *priv)
             ad1848->regs[24] &= 0xfe;
         }
 
-        int32_t temp;
+        int32_t   temp;
+        const int fifo_before = fifo_get_count(ad1848->play_fifo);
 
         switch (ad1848->regs[8] & ad1848->fmt_mask) {
             case 0x00: /* Mono, 8-bit PCM */
@@ -1095,6 +1266,22 @@ ad1848_pio_poll(void *priv)
             ad1848->out_r = 0;
         else
             ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
+
+        /* PIO playback counts samples and interrupts like DMA playback does. */
+        if (fifo_get_count(ad1848->play_fifo) != fifo_before) {
+            /* a count of N interrupts after N + 1 samples */
+            if (--ad1848->count < 0) {
+                ad1848->count = ad1848->regs[15] | (ad1848->regs[14] << 8);
+                if (!(ad1848->status & 0x01)) {
+                    ad1848->status |= 0x01;
+                    ad1848->regs[24] |= 0x10;
+                }
+                if (ad1848->regs[10] & 2)
+                    picint(1 << ad1848->irq);
+                else
+                    picintc(1 << ad1848->irq);
+            }
+        }
     } else {
         ad1848->out_l = ad1848->out_r = 0;
         ad1848->cd_vol_l = ad1848->cd_vol_r = 0;
@@ -1258,6 +1445,35 @@ ad1848_filter_cd_audio(int channel, double *buffer, void *priv)
 
     c       = ((*buffer) * volume) / 65536.0;
     *buffer = c;
+}
+
+/* An analog input's gain into the output mix (I2/I3, I4/I5, or the CS4231's
+   and OPTi 930's line I18/I19), at CD audio's scale: 1.0 is 0 dB, 0 when
+   muted or when the chip lacks that input. */
+void
+ad1848_get_input_gain(const ad1848_t *ad1848, int channel, double *l, double *r)
+{
+    *l = *r = 0.0;
+
+    if ((channel != AD1848_AUX1) && (channel != AD1848_AUX2) && (channel != AD1848_LINE_IN))
+        return;
+    if ((channel == AD1848_LINE_IN) && (ad1848->type < AD1848_TYPE_CS4231) && (ad1848->type != AD1848_TYPE_OPTI930))
+        return;
+
+    if (!(ad1848->regs[channel] & 0x80))
+        *l = ad1848_vols_5bits_aux_gain[ad1848->regs[channel] & 0x1f] / 65536.0;
+    if (!(ad1848->regs[channel + 1] & 0x80))
+        *r = ad1848_vols_5bits_aux_gain[ad1848->regs[channel + 1] & 0x1f] / 65536.0;
+}
+
+/* The line in through the input the board wires it to (line_reg), for the
+   boards' line monitor callbacks. */
+void
+ad1848_line_gain(void *priv, double *l, double *r)
+{
+    const ad1848_t *ad1848 = (const ad1848_t *) priv;
+
+    ad1848_get_input_gain(ad1848, ad1848->line_reg, l, r);
 }
 
 void

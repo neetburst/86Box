@@ -60,6 +60,7 @@ typedef struct svga_t {
     uint8_t fast;
     uint8_t chain4;
     uint8_t chain2_write;
+    uint8_t chain2_page_select;
     uint8_t chain2_read;
     uint8_t ext_overscan;
     uint8_t bus_size;
@@ -141,6 +142,7 @@ typedef struct svga_t {
     int ati_4color;
     int vblankend;
     int panning_blank;
+    int pan_latched; /* panning latched at the end of vertical retrace this frame */
     int render_line_offset;
     int start_retrace_latch;
     int vga_mode;
@@ -237,8 +239,22 @@ typedef struct svga_t {
     /*Called at the start of vertical sync*/
     void (*vsync_callback)(struct svga_t *svga);
 
+    /* The VGA vertical retrace interrupt (CRTC 11 bits 4 and 5, Input Status 0
+       bit 7). A card that wires it up sets this, and it is called when the
+       interrupt may have changed. */
+    int vert_int;
+    void (*vert_int_update)(struct svga_t *svga);
+
+    /* Called instead of the blank while the core is in DPMS mode, by a device whose monitors
+       do not all sleep together and which therefore paints the sleep state itself. */
+    void (*dpms_render)(struct svga_t *svga);
+
     /* Called on each new CRTC line, after vc advances. */
     void (*line_callback)(struct svga_t *svga);
+
+    /* Called for proprietary memory enables. */
+    int (*ven_mem_enabled)(void *priv);
+    void *ven_mem_enabled_priv;
 
     uint32_t (*translate_address)(uint32_t addr, void *priv);
     /*If set then another device is driving the monitor output and the SVGA
@@ -286,6 +302,8 @@ typedef struct svga_t {
     uint16_t ksc5601_english_font_type;
 
     int vertical_linedbl;
+    int doubling_swapped; /* a lowres renderer was replaced by its highres counterpart */
+    int doubling_disabled; /* disable_doubling as last applied by recalctimings */
 
     /*Used to implement CRTC[0x17] bit 2 hsync divisor*/
     int hsync_divisor;
@@ -325,12 +343,15 @@ typedef struct svga_t {
 
     /* Override the horizontal blanking stuff. */
     int hoverride;
+
     /* Set by a card whose CRTC programs its borders in its own registers:
        left_overscan/y_add come from border_left/border_top, and the card
        sets mon_overscan_x/y to the whole border. */
     int border_override;
     int border_left;
     int border_top;
+    int hsync_ext;
+    int hblank_ext;
 
     /* Return a 32 bpp color from a 15/16 bpp color. */
     uint32_t (*conv_16to32)(struct svga_t *svga, uint16_t color, uint8_t bpp);
@@ -394,6 +415,8 @@ extern int  svga_init(const device_t *info, svga_t *svga, void *priv, int memsiz
                       void (*hwcursor_draw)(struct svga_t *svga, int displine),
                       void (*overlay_draw)(struct svga_t *svga, int displine));
 extern void svga_recalctimings(svga_t *svga);
+extern void svga_vert_int_crtc_write(svga_t *svga);
+extern int  svga_vert_int_active(const svga_t *svga);
 extern void svga_close(svga_t *svga);
 
 uint8_t  svga_read(uint32_t addr, void *priv);
@@ -404,6 +427,8 @@ void     svga_writew(uint32_t addr, uint16_t val, void *priv);
 void     svga_writel(uint32_t addr, uint32_t val, void *priv);
 uint8_t  svga_read_linear(uint32_t addr, void *priv);
 uint8_t  svga_readb_linear(uint32_t addr, void *priv);
+uint8_t *svga_debug_ptr_common(uint32_t addr, uint8_t linear, int write, svga_t *svga);
+void     svga_debug_add(void);
 uint16_t svga_readw_linear(uint32_t addr, void *priv);
 uint32_t svga_readl_linear(uint32_t addr, void *priv);
 void     svga_write_linear(uint32_t addr, uint8_t val, void *priv);
@@ -457,26 +482,44 @@ extern void    att498_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv
 extern uint8_t att498_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);
 extern float   av9194_getclock(int clock, void *priv);
 
+extern void     bt473_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga);
+extern uint8_t  bt473_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);
+extern uint8_t  bt473_ramdac_get_command(void *priv);
+extern uint32_t bt473_ramdac_get_overlay(void *priv, int index);
+
 extern void    bt481_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t bt481_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);
+extern void    bt481_render_24bpp_lowres(svga_t *svga);
+extern void    bt481_render_24bpp_highres(svga_t *svga);
+extern void    bt481_recalctimings(void *priv, svga_t *svga);
 
 extern void    bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga);
+extern void    bt48x_set_port_select(void *priv, int selected, svga_t *svga);
 extern void    bt48x_recalctimings(void *priv, svga_t *svga);
 extern void    bt48x_hwcursor_draw(svga_t *svga, int displine);
+extern int     bt48x_clock_doubled(const void *priv);
+extern int     bt48x_interlaced(const void *priv);
+extern int     bt48x_clut_bypass(const void *priv);
+extern int     bt48x_clut_contiguous(const void *priv);
+extern int     bt48x_rgb565(const void *priv);
 
 extern void    ibm_rgb528_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);
 extern void    ibm_rgb528_recalctimings(void *priv, svga_t *svga);
 extern void    ibm_rgb528_hwcursor_draw(svga_t *svga, int displine);
 extern float   ibm_rgb528_getclock(int clock, void *priv);
+extern float   ibm_rgb528_getclock_pll(int clock, void *priv);
 extern void    ibm_rgb528_ramdac_set_ref_clock(void *priv, svga_t *svga, float ref_clock);
+extern void    ibm_rgb528_ramdac_set_port_sel_only(void *priv, svga_t *svga, int port_sel_only);
+extern int     ibm_rgb528_ramdac_set_render(void *priv, svga_t *svga, int bytes_pp);
 
+extern float icd2042_getclock(int clock, void *priv);
 extern float icd2047_getclock(int clock, void *priv);
 
 extern void  icd2061_write(void *priv, int val);
 extern float icd2061_getclock(int clock, void *priv);
-extern void  icd2061_set_ref_clock(void *priv, float ref_clock);
+extern void  icd2061_set_clocks(void *priv, float ref_clock, float reg0, float reg1, float reg2);
 
 /* The code is the same, the #define's are so that the correct name can be used. */
 #    define ics9161_write    icd2061_write
@@ -485,6 +528,8 @@ extern void  icd2061_set_ref_clock(void *priv, float ref_clock);
 extern float ics1494_getclock(int clock, void *priv);
 
 extern float ics2494_getclock(int clock, void *priv);
+extern float ch9201_getclock(int clock, void *priv);
+extern float ch9204_getclock(int clock, void *priv);
 
 extern float ics90c64a_vclk_getclock(int clock, void *priv);
 extern float ics90c64a_mclk_getclock(int clock, void *priv);
@@ -493,6 +538,9 @@ extern void   ics2595_write(void *priv, int strobe, int dat);
 extern double ics2595_getclock(void *priv);
 extern double ics2595_getclock_entry(void *priv, int n);
 extern void   ics2595_setclock(void *priv, double clock);
+
+extern void    mu9c1880_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga);
+extern uint8_t mu9c1880_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);
 
 extern void    sc1148x_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t sc1148x_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);
@@ -530,6 +578,7 @@ extern const device_t att491_ramdac_device;
 extern const device_t att492_ramdac_device;
 extern const device_t att498_ramdac_device;
 extern const device_t av9194_device;
+extern const device_t bt473_ramdac_device;
 extern const device_t bt481_ramdac_device;
 extern const device_t bt484_ramdac_device;
 extern const device_t att20c504_ramdac_device;
@@ -537,11 +586,14 @@ extern const device_t bt485_ramdac_device;
 extern const device_t att20c505_ramdac_device;
 extern const device_t bt485a_ramdac_device;
 extern const device_t gendac_ramdac_device;
+extern const device_t ibm_rgb525_ramdac_device;
 extern const device_t ibm_rgb528_ramdac_device;
+extern const device_t ch9201_device;
+extern const device_t ch9204_device;
 extern const device_t ics1494m_540_device;
-extern const device_t ics1494m_540_radius_ht209_device;
 extern const device_t ics2494an_304_device;
 extern const device_t ics2494an_305_device;
+extern const device_t ics2494an_318_device;
 extern const device_t ics2494an_324_device;
 extern const device_t ati18810_28800_device;
 extern const device_t ati18811_0_28800_device;
@@ -549,18 +601,24 @@ extern const device_t ati18811_1_28800_device;
 extern const device_t ati18810_mach32_device;
 extern const device_t ati18811_0_mach32_device;
 extern const device_t ati18811_1_mach32_device;
+extern const device_t ati18811_1_mach32_vga_device;
 extern const device_t ics2595_device;
+extern const device_t icd2042_6_device;
 extern const device_t icd2047_20_device;
 extern const device_t icd2061_device;
 extern const device_t ics90c64a_903_device;
 extern const device_t ics9161_device;
+extern const device_t mu9c1880_ramdac_device;
 extern const device_t sc11483_ramdac_device;
+extern const device_t sc11484_ramdac_device;
 extern const device_t sc11487_ramdac_device;
 extern const device_t sc11486_ramdac_device;
 extern const device_t sc11484_nors2_ramdac_device;
+extern const device_t sc11487_nors2_ramdac_device;
 extern const device_t sc1502x_ramdac_device;
 extern const device_t sc1502x_rs2_ramdac_device;
 extern const device_t sdac_ramdac_device;
+extern const device_t stg1700_ramdac_device;
 extern const device_t stg1702_ramdac_device;
 extern const device_t stg1703_ramdac_device;
 extern const device_t tkd8001_ramdac_device;

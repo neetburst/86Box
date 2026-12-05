@@ -33,7 +33,7 @@
 #include <86box/pic.h>
 #include <86box/dma.h>
 #include <86box/m_ibm5140.h>
-#include "808x_marty_86box.h"
+#include "xtce_86box.h"
 #include <86box/plat_unused.h>
 
 dma_t   dma[8];
@@ -91,14 +91,14 @@ static struct dma_ps2_t {
 /* 86BOX_XT8237_EXACT_INSTALLER_V1
  * NOCONA_XT_DMA_CONSOLIDATED_V1
  *
- * Cycle-aware Intel 8237 path for 8088/8086 PC/XT-class machines.
+ * Cycle-aware Intel 8237 path for native PC-98 and selected PC/XT machines.
  *
  * The public 86Box DMA API is peripheral-pull rather than pin-clocked, so the
  * controller cannot expose every intermediate S0-S4 bus state. This state
  * machine nevertheless preserves the externally observable 8237 semantics:
  * request arbitration, fixed/rotating priority, demand/single/block service,
  * software requests, terminal count, EOP, auto-init, verify, address wrapping,
- * masks, status, the temporary register, and XT bus occupancy.
+ * masks, status, the temporary register, and board-specific bus occupancy.
  */
 typedef struct dma_xt8237_state_t {
     uint8_t sw_request;
@@ -109,6 +109,9 @@ typedef struct dma_xt8237_state_t {
     uint8_t temp;
     uint8_t dack;
     uint8_t in_mem_to_mem;
+    uint8_t pc98_address_valid;
+    uint8_t pc98_bus_channel;
+    uint8_t pc98_address_high;
 } dma_xt8237_state_t;
 
 static dma_xt8237_state_t dma_xt8237;
@@ -120,13 +123,15 @@ static void dma_xt_refresh_try_schedule(void);
 static void dma_xt_refresh_reconcile(void);
 
 static int dma_xt8237_mem_to_mem(void);
+static void dma_pc98_adjust_page(int channel, uint32_t old_ac);
+static void dma_pc98_bus_occupancy(int channel);
 
 /* Persistent override for machines where the usual is286-driven AT/XT DMA
    detection is wrong: a genuine single-8237 XT board paired with a 286-or-
    higher accelerator CPU (e.g. the Intel Inboard 386/PC on a stock 5150/
    5160). Set once via dma_set_force_xt() by the owning device at init time;
-   every other machine's behavior is completely unchanged (dma_xt8237_active()
-   still always returns 0, as before, when this is left at its default). */
+   other ordinary PC machines keep their established DMA selection. Native
+   PC-98 and the IBM 5140 opt in independently of this override. */
 static int dma_force_xt = 0;
 
 void
@@ -150,6 +155,10 @@ dma_page_is_xt(void)
 int
 dma_xt8237_active(void)
 {
+    /* Native PC-98 has one 8-bit 8237, even with a 286/486 CPU. Opt in
+     * by motherboard architecture, never by the global XT rewrite option. */
+    if (IS_ARCH(machine, MACHINE_PC98))
+        return !dma_advanced && !dma_ps2.is_ps2;
     if (dma_ibm5140)
         return 1;
 #ifdef DMA_FORCE_REWRITE
@@ -236,10 +245,11 @@ dma_xt8237_can_service(int channel)
      * and retried later.
      *
      * Do not let another queued hardware request (especially PIT refresh on
-     * channel 0) make a synchronous channel 1-3 callback return DMA_NODATA.
+     * channel 0) make a synchronous peripheral callback return DMA_NODATA.
+     * PC-98 channel 0 is also available to peripherals.
      * Software requests retain actual 8237 priority arbitration.
      */
-    if ((channel != 0) && !dma_req_is_soft)
+    if (((channel != 0) || IS_ARCH(machine, MACHINE_PC98)) && !dma_req_is_soft)
         requests &= (uint8_t) (1u << channel);
 
     if (!(requests & (1u << channel)))
@@ -258,6 +268,8 @@ dma_xt8237_release_owner(int channel)
     dma_xt8237.demand_active &= ~bit;
     dma_xt8237.block_active &= ~bit;
     dma_xt8237.dack &= ~bit;
+    if (dma_xt8237.pc98_bus_channel == channel)
+        dma_xt8237.pc98_address_valid = 0;
 
     if (dma_command[0] & 0x10)
         dma_xt8237.last_service = channel;
@@ -280,10 +292,14 @@ dma_xt8237_begin_service(int channel)
 static void
 dma_xt8237_charge_bus(int channel)
 {
+    if (IS_ARCH(machine, MACHINE_PC98)) {
+        dma_pc98_bus_occupancy(channel);
+        return; /* No IBM channel-zero refresh or XT four/five-clock charge. */
+    }
     if (channel == 0) {
-        /* The exact Marty adapter owns HOLD/HLDA and DMAWAIT. Calling
+        /* The XTCE bus model owns HOLD/HLDA and DMAWAIT. Calling
          * refreshread() here would add a second fixed four-clock charge. */
-        if (!m808x_86box_active())
+        if (!xtce_active())
             is_nec ? refreshread_vx0() : refreshread();
     } else {
         /* Peripheral APIs remain synchronous. Preserve their established
@@ -297,6 +313,7 @@ static void
 dma_xt8237_advance_address(int channel)
 {
     dma_t *dma_c = &dma[channel];
+    uint32_t old_ac = dma_c->ac;
 
     if (dma_c->mode & 0x20)
         dma_c->ac = (dma_c->ac & 0xffff0000 & dma_mask) |
@@ -304,6 +321,8 @@ dma_xt8237_advance_address(int channel)
     else
         dma_c->ac = (dma_c->ac & 0xffff0000 & dma_mask) |
                     ((dma_c->ac + 1) & 0xffff);
+    if (IS_ARCH(machine, MACHINE_PC98))
+        dma_pc98_adjust_page(channel, old_ac);
 }
 
 static int
@@ -339,6 +358,8 @@ dma_xt8237_finish_transfer(int channel)
 
     if (service_mode == 1) {
         dma_xt8237.dack &= ~bit;
+        if (IS_ARCH(machine, MACHINE_PC98))
+            dma_xt8237.pc98_address_valid = 0;
         if (dma_command[0] & 0x10)
             dma_xt8237.last_service = channel;
     }
@@ -474,9 +495,57 @@ dma_ps2_arb_write(UNUSED(uint16_t addr), uint8_t val, UNUSED(void *priv))
 }
 
 
+/* A controller takes over channels one at a time; the 8237 below stays the
+   default owner and answers every entry point a controller leaves out. */
+static struct {
+    const dma_ctrl_t *ops;
+    void             *priv;
+} dma_owner[8];
+
+/* owner = NULL hands the channel back to the 8237. */
+void
+dma_set_channel_controller(int channel, const dma_ctrl_t *ops, void *priv)
+{
+    if ((channel < 0) || (channel > 7))
+        return;
+
+    dma_owner[channel].ops  = ops;
+    dma_owner[channel].priv = priv;
+}
+
+/* Hand every channel to one controller, for a machine whose DMA controller is
+   part of the CPU or the chipset: there is no 8237 for the rest to fall back
+   to. NULL hands them all back to the 8237. */
+void
+dma_set_controller(const dma_ctrl_t *ops, void *priv)
+{
+    for (int channel = 0; channel < 8; channel++)
+        dma_set_channel_controller(channel, ops, priv);
+}
+
+/* Owning controller of a channel, NULL while the 8237 has it. The channel
+   comes from a device configuration, so it can be out of range. */
+static const dma_ctrl_t *
+dma_owner_ops(int channel, void **priv)
+{
+    if ((channel < 0) || (channel > 7))
+        return NULL;
+
+    *priv = dma_owner[channel].priv;
+
+    return dma_owner[channel].ops;
+}
+
 int
 dma_get_drq(int channel)
 {
+    const dma_ctrl_t *ops;
+    void             *priv;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->get_drq != NULL))
+        return ops->get_drq(channel, priv);
+
     if ((channel < 0) || (channel > 7))
         return 0;
     return !!(dma_stat_rq_pc & (1 << channel));
@@ -486,7 +555,15 @@ dma_get_drq(int channel)
 void
 dma_set_drq(int channel, int set)
 {
-    uint8_t bit;
+    const dma_ctrl_t *ops;
+    uint8_t           bit;
+    void             *priv;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->set_drq != NULL)) {
+        ops->set_drq(channel, set, priv);
+        return;
+    }
 
     if ((channel < 0) || (channel > 7))
         return;
@@ -515,6 +592,15 @@ static void  *dma_service_priv[8];
 void
 dma_set_service_handler(int channel, void (*handler)(void *), void *priv)
 {
+    const dma_ctrl_t *ops;
+    void             *opriv;
+
+    ops = dma_owner_ops(channel, &opriv);
+    if ((ops != NULL) && (ops->set_service_handler != NULL)) {
+        ops->set_service_handler(channel, handler, priv, opriv);
+        return;
+    }
+
     if ((channel < 0) || (channel > 7))
         return;
 
@@ -1113,6 +1199,7 @@ dma_write(uint16_t addr, uint8_t val, void *priv)
                 dma_xt8237.demand_active = 0;
                 dma_xt8237.block_active = 0;
                 dma_xt8237.dack = 0;
+                dma_xt8237.pc98_address_valid = 0;
             }
             break;
 
@@ -1151,6 +1238,8 @@ dma_write(uint16_t addr, uint8_t val, void *priv)
             dma_xt8237.block_active &= (uint8_t)~bit;
             dma_xt8237.external_eop &= (uint8_t)~bit;
             dma_xt8237.dack &= (uint8_t)~bit;
+            if (dma_xt8237.pc98_bus_channel == channel)
+                dma_xt8237.pc98_address_valid = 0;
             break;
 
         case 0x0c:
@@ -1170,6 +1259,8 @@ dma_write(uint16_t addr, uint8_t val, void *priv)
             dma_xt8237.demand_active &= (uint8_t)~dma_m;
             dma_xt8237.block_active &= (uint8_t)~dma_m;
             dma_xt8237.dack &= (uint8_t)~dma_m;
+            if (dma_m & (1u << dma_xt8237.pc98_bus_channel))
+                dma_xt8237.pc98_address_valid = 0;
             break;
 
         default:
@@ -1261,6 +1352,70 @@ dma_read_legacy(uint16_t addr, UNUSED(void *priv))
     return ret;
 }
 
+/* The IBM Multistation platform does not drive its DMA request inputs the way
+   a PC does. The 5535-M's IPL self-test (F9395) programs a channel, unmasks
+   and then requires the transfer to have run to terminal count with nothing
+   else attached: it walks channels 0-2 with a word count of 2 (three bytes)
+   and afterwards checks the channel's address register (0x203), the status
+   register's terminal count bit and that the destination memory changed.
+   Run that transfer for a channel that has just been unmasked, taking
+   the data of an unattached channel as the floating bus. */
+static int
+dma_ibm5550_family(void)
+{
+    return (machines[machine].init == machine_xt_ibm5550_init) ||
+           (machines[machine].init == machine_xt_ibm5535_init);
+}
+
+static void
+dma_ibm5550_unmasked(uint8_t channels)
+{
+    if (dma_advanced)
+        return;
+
+    for (int channel = 0; channel < 4; channel++) {
+        dma_t   *dma_c;
+        uint32_t count, addr;
+
+        if (!(channels & (1 << channel)))
+            continue;
+
+        dma_c = &dma[channel];
+        count = ((uint32_t) dma_c->cb + 1) & 0xffff;
+        if (!count)
+            continue;
+        addr = ((uint32_t) dma_c->page_l << 16) | (dma_c->ac & 0xffff);
+
+        /* A verify transfer moves no data, so a channel programmed that way
+           is left alone: it belongs to a real device (the diskette controller
+           reads its sector with one), not to the unattached-channel quirk. */
+        if ((dma_c->mode & 0x0c) == 0)
+            continue;
+
+        /* Only the unattached-channel quirk: the self-test transfers 3
+           bytes (word count 2). A real device must keep its channel to
+           itself - the diskette reads 512-byte sectors through channel
+           2 and would otherwise have its buffer filled with 0xff before
+           the controller has transferred anything. */
+        if (count > 3)
+            continue;
+
+        /* Direction is from the controller's point of view: mode bits 3:2 =
+           0x08 moves memory to the device, 0x04 moves the device to memory. */
+        if ((dma_c->mode & 0x0c) == 0x08) {
+            for (uint32_t i = 0; i < count; i++)
+                (void) mem_readb_phys(addr + i);
+        } else {
+            for (uint32_t i = 0; i < count; i++)
+                mem_writeb_phys(addr + i, 0xff);
+        }
+
+        dma_c->ac = (dma_c->ac + count) & 0xffffff;
+        dma_stat |= (uint8_t) (1 << channel); /* terminal count */
+        dma_m |= (uint8_t) (1 << channel);    /* single transfer ends masked */
+    }
+}
+
 static void
 dma_write_legacy(uint16_t addr, uint8_t val, UNUSED(void *priv))
 {
@@ -1327,10 +1482,17 @@ dma_write_legacy(uint16_t addr, uint8_t val, UNUSED(void *priv))
 
         case 0xa: /*Mask*/
             channel = (val & 3);
-            if (val & 4)
-                dma_m |= (1 << channel);
-            else
-                dma_m &= ~(1 << channel);
+            {
+                const uint8_t was = dma_m;
+
+                if (val & 4)
+                    dma_m |= (1 << channel);
+                else
+                    dma_m &= ~(1 << channel);
+
+                if (dma_ibm5550_family())
+                    dma_ibm5550_unmasked((uint8_t) (was & ~dma_m));
+            }
             return;
 
         case 0xb: /*Mode*/
@@ -1370,11 +1532,23 @@ dma_write_legacy(uint16_t addr, uint8_t val, UNUSED(void *priv))
             return;
 
         case 0xe: /*Clear mask*/
-            dma_m &= 0xf0;
+            {
+                const uint8_t was = dma_m;
+                dma_m &= 0xf0;
+
+                if (dma_ibm5550_family())
+                    dma_ibm5550_unmasked((uint8_t) (was & ~dma_m));
+            }
             return;
 
         case 0xf: /*Mask write*/
-            dma_m = (dma_m & 0xf0) | (val & 0xf);
+            {
+                const uint8_t was = dma_m;
+                dma_m = (dma_m & 0xf0) | (val & 0xf);
+
+                if (dma_ibm5550_family())
+                    dma_ibm5550_unmasked((uint8_t) (was & ~dma_m));
+            }
             return;
 
         default:
@@ -1810,7 +1984,7 @@ dma_page_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
     addr &= 0x0f;
     dmaregs[2][addr] = val;
 
-    if (machines[machine].init == machine_xt_ibm5550_init) {
+    if (dma_ibm5550_family()) {
         if (addr >= 4)
             addr = 8;
     } else {
@@ -2024,7 +2198,9 @@ dma_reset_legacy(void)
         dma[c].sg_status = DMA_SG_BASE; /* 08h after reset (3.2.22) */
     dma_stop_en   = 0x00;
 
-    dma_mask = 0x00ffffff;
+    /* A hard reset also calls this after motherboard initialization, so keep
+     * the PC-98 board's normal 0439h MSK=1 state in the generic DMA core. */
+    dma_mask = IS_ARCH(machine, MACHINE_PC98) ? 0x000fffff : 0x00ffffff;
 
     /* A reset clears the registers, not the controller's kind. The power-on
        reset comes after the chipset has said what it has, so an EISA
@@ -2245,7 +2421,9 @@ dma_reset(void)
 {
     dma_reset_legacy();
     if (dma_ibm5140)
-        dma_e = 0x0e; /* RESET cannot create the absent refresh channel. */
+        dma_e = 0x0e; /* The IBM 5140 has no channel-zero refresh DMA. */
+    if (IS_ARCH(machine, MACHINE_PC98))
+        dma_m |= 0x0f; /* Discrete 8237 RESET sets all four mask bits. */
 
     dma_command[0] = dma_command[1] = 0;
     memset(&dma_xt8237, 0, sizeof(dma_xt8237));
@@ -2266,9 +2444,107 @@ dma_reset(void)
         dma_m = (dma_m & 0xf0) | 0x0f;
 }
 
-void
-dma_init(void)
+/* PC-98 puts the 8237 on the odd byte lane at 01h,03h,...,1fh.  CPU A1
+ * becomes the controller's A0, so physical port N maps to register N>>1. */
+static uint8_t
+dma_pc98_read(uint16_t addr, void *priv)
 {
+    return dma_read((addr >> 1) & 0x0f, priv);
+}
+
+static void
+dma_pc98_write(uint16_t addr, uint8_t val, void *priv)
+{
+    dma_write((addr >> 1) & 0x0f, val, priv);
+}
+
+void
+dma_init_pc98(void)
+{
+    dma_ibm5140 = dma_ibm5140_diag = 0;
+    dma_ps2.is_ps2                 = 0;
+    dma_eisa                       = 0;
+    dma_sg_count_mask              = 0x0000fffe;
+    dma_reset();
+
+    /* VX-class machines latch all eight page bits, but normally mask A23-A20.
+     * Software clears 0439h MSK explicitly for DMA above 1 MiB. */
+    dma_set_mask(0x000fffff);
+
+    for (uint16_t port = 0x0001; port <= 0x001f; port += 2)
+        io_sethandler(port, 0x0001, dma_pc98_read, NULL, NULL,
+                      dma_pc98_write, NULL, NULL, NULL);
+}
+
+/* PC-9801VM/VX port 29h extends the 8237 page register on 286-class
+ * machines.  At a 64 KiB address wrap it can increment either nibble (or the
+ * full byte) of the selected channel's page register. */
+static uint8_t dma_pc98_autoinc_mask[4];
+
+void
+dma_set_pc98_autoinc(uint8_t channel, uint8_t mode)
+{
+    static const uint8_t masks[4] = { 0x00, 0x0f, 0xf0, 0xff };
+
+    if (channel < 4)
+        dma_pc98_autoinc_mask[channel] = masks[mode & 3];
+}
+
+static void
+dma_pc98_adjust_page(int channel, uint32_t old_ac)
+{
+    dma_t  *dev;
+    uint8_t mask;
+    uint8_t page;
+    uint8_t add;
+    int     wrapped;
+
+    if (channel < 0 || channel >= 4)
+        return;
+    mask = dma_pc98_autoinc_mask[channel];
+    if (!mask)
+        return;
+
+    dev     = &dma[channel];
+    wrapped = (dev->mode & 0x20)
+        ? ((old_ac & 0xffff) == 0x0000 && (dev->ac & 0xffff) == 0xffff)
+        : ((old_ac & 0xffff) == 0xffff && (dev->ac & 0xffff) == 0x0000);
+    if (!wrapped)
+        return;
+
+    page      = dev->page_l;
+    add       = (dev->mode & 0x20) ? 0xff : 0x01;
+    page      = (uint8_t) ((page & (uint8_t) ~mask) + ((page + add) & mask));
+    dev->page = dev->page_l = page;
+
+    /* The page register is an external latch.  Keep its complete read-back
+     * value, but present only address bits enabled by the current PC-98 DMA
+     * mask.  Updating only AC with the unmasked page recreated the V23
+     * first-byte corruption at every 64 KiB auto-increment boundary.  AB also
+     * carries the page latch in 86Box's combined-address representation, so it
+     * must follow the latch as well (notably for 8237 auto-init reloads). */
+    {
+        const uint32_t page_addr = (((uint32_t) page << 16) & dma_mask);
+        dev->ab                  = (dev->ab & 0x0000ffffu) | page_addr;
+        dev->ac                  = (dev->ac & 0x0000ffffu) | page_addr;
+    }
+}
+
+/*
+   The DMA core, which every machine has: the channel owners, the
+   controller's kind and the channels' state, which dma.h's channel
+   functions work through. dma_init() and dma16_init() put the 8237As in
+   the I/O space on top of it; a machine whose chipset has its own DMA unit
+   in their place has the core alone, and the chipset registers itself with
+   dma_set_controller().
+ */
+void
+dma_core_init(void)
+{
+    /* Only a new machine drops the channel owners; a reset must keep them,
+       because the controller registered them for the life of the device. */
+    memset(dma_owner, 0x00, sizeof(dma_owner));
+
     dma_ibm5140 = dma_ibm5140_diag = 0;
     dma_ps2.is_ps2 = 0;
     /* What kind of controller this is, which only a new machine changes; an
@@ -2276,7 +2552,12 @@ dma_init(void)
     dma_eisa          = 0;
     dma_sg_count_mask = 0x0000fffe;
     dma_reset();
+}
 
+/* The first 8237A: its registers and page registers in the I/O space, on top of the DMA core. */
+void
+dma_init(void)
+{
     io_sethandler(0x0000, 16,
                   dma_read, NULL, NULL, dma_write, NULL, NULL, NULL);
     io_sethandler(0x0080, 8,
@@ -2396,11 +2677,8 @@ _dma_write(uint32_t addr, uint8_t val, dma_t *dma_c)
 {
     if (dma_advanced) {
         dma_bm_write(addr, &val, 1, dma_transfer_size(dma_c));
-    } else {
+    } else
         mem_writeb_phys(addr, val);
-        if (dma_at)
-            mem_invalidate_range(addr, addr);
-    }
 }
 
 static void
@@ -2517,6 +2795,29 @@ static int dma_channel_advance_legacy(int channel);
 static int dma_channel_read_legacy(int channel);
 static int dma_channel_write_legacy(int channel, uint16_t val);
 
+static void
+dma_pc98_bus_occupancy(int channel)
+{
+    /* NEC Technical Data Book, hardware (1993), p. 330: the stock VX
+     * DMAC state spans two 286 processor periods. Intel 8237A pp. 5-7:
+     * block/demand omit S1 until A8-A15 changes; compressed omits S3;
+     * verify ignores READY, so has no SW. Acquisition S0/HOLD/HLDA still
+     * needs a deferred CPU bus interface. */
+    if (!IS_ARCH(machine, MACHINE_PC98))
+        return;
+    uint8_t high   = (uint8_t) (dma[channel].ac >> 8);
+    int     s1     = !dma_xt8237.pc98_address_valid || dma_xt8237.pc98_bus_channel != channel || dma_xt8237.pc98_address_high != high;
+    int     states = (dma_command[0] & 8) ? 2 : 3; /* S2/S3/S4 or S2/S4. */
+    states += s1;
+    if (dma[channel].mode & 0x0c)
+        states++; /* Board READY wait for data. */
+    dma_xt8237.pc98_address_valid = 1;
+    dma_xt8237.pc98_bus_channel   = (uint8_t) channel;
+    dma_xt8237.pc98_address_high  = high;
+    if (is286 && !is386)
+        cpu_bus_stall(states * 2);
+}
+
 static int
 dma_xt8237_mem_to_mem(void)
 {
@@ -2574,7 +2875,13 @@ dma_xt8237_mem_to_mem(void)
 int
 dma_channel_readable(int channel)
 {
-    int type;
+    const dma_ctrl_t *ops;
+    void             *priv;
+    int               type;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->channel_readable != NULL))
+        return ops->channel_readable(channel, priv);
 
     if (!dma_xt8237_active())
         return dma_channel_readable_legacy(channel);
@@ -2589,7 +2896,13 @@ dma_channel_readable(int channel)
 int
 dma_channel_writable(int channel)
 {
-    int type;
+    const dma_ctrl_t *ops;
+    void             *priv;
+    int               type;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->channel_writable != NULL))
+        return ops->channel_writable(channel, priv);
 
     if (!dma_xt8237_active())
         return dma_channel_writable_legacy(channel);
@@ -2607,12 +2920,12 @@ dma_xt_refresh_dack(void *opaque)
 {
     (void)opaque;
 
-    if (!m808x_86box_active()) {
+    if (!xtce_active()) {
         /* Legacy CPU paths receive their established refresh charge through
          * dma_channel_read(0). */
         (void)dma_channel_read(0);
     } else {
-        /* PC/XT DRAM refresh is RAS/address-only. The Marty CPU already owns
+        /* PC/XT DRAM refresh is RAS/address-only. The XTCE bus model already owns
          * HOLD/HLDA/DMAWAIT; do not perform a fake host memory read or charge
          * a second synthetic bus delay. */
         if (dma_stat_adv_pend & 0x01)
@@ -2640,8 +2953,8 @@ dma_xt_refresh_try_schedule(void)
     if (!dma_xt8237_active() || !dma_xt8237_can_service(0))
         return;
 
-    if (m808x_86box_active()) {
-        if (m808x_86box_dma_try_request_ex(6u, dma_xt_refresh_dack, NULL))
+    if (xtce_active()) {
+        if (xtce_dma_try_request_ex(6u, dma_xt_refresh_dack, NULL))
             dma_xt_refresh_scheduled = true;
     } else {
         dma_xt_refresh_scheduled = true;
@@ -2657,8 +2970,8 @@ dma_xt_refresh_reconcile(void)
                              dma_xt8237_can_service(0);
 
     if (dma_xt_refresh_scheduled && !serviceable &&
-        m808x_86box_active()) {
-        if (m808x_86box_dma_cancel_request_ex(dma_xt_refresh_dack, NULL))
+        xtce_active()) {
+        if (xtce_dma_cancel_request_ex(dma_xt_refresh_dack, NULL))
             dma_xt_refresh_scheduled = false;
     }
 
@@ -2683,12 +2996,24 @@ dma_xt_refresh_request(void)
 int
 dma_channel_read_only(int channel)
 {
-    dma_t *dma_c;
-    int temp;
-    int type;
+    const dma_ctrl_t *ops;
+    dma_t            *dma_c;
+    void             *priv;
+    int               temp;
+    int               type;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->channel_read_only != NULL))
+        return ops->channel_read_only(channel, priv);
 
     if (!dma_xt8237_active())
         return dma_channel_read_only_legacy(channel);
+
+    if ((channel < 0) || (channel > 3))
+        return DMA_NODATA;
+
+    if (dma_stat_adv_pend & (1 << channel))
+        (void) dma_channel_advance(channel);
 
     if (!dma_xt8237_can_service(channel))
         return DMA_NODATA;
@@ -2696,9 +3021,6 @@ dma_channel_read_only(int channel)
     type = dma[channel].mode & 0x0c;
     if ((type != 0x08) && (type != 0x00))
         return DMA_NODATA;
-
-    if (dma_stat_adv_pend & (1 << channel))
-        (void) dma_channel_advance(channel);
 
     dma_c = &dma[channel];
     dma_xt8237_begin_service(channel);
@@ -2719,7 +3041,13 @@ dma_channel_read_only(int channel)
 int
 dma_channel_advance(int channel)
 {
-    int tc = 0;
+    const dma_ctrl_t *ops;
+    void             *priv;
+    int               tc = 0;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->channel_advance != NULL))
+        return ops->channel_advance(channel, priv);
 
     if (!dma_xt8237_active())
         return dma_channel_advance_legacy(channel);
@@ -2741,10 +3069,16 @@ dma_channel_advance(int channel)
 int
 dma_channel_read(int channel)
 {
-    dma_t *dma_c;
-    int temp;
-    int type;
-    int tc;
+    const dma_ctrl_t *ops;
+    dma_t            *dma_c;
+    void             *priv;
+    int               temp;
+    int               type;
+    int               tc;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->channel_read != NULL))
+        return ops->channel_read(channel, priv);
 
     if (!dma_xt8237_active())
         return dma_channel_read_legacy(channel);
@@ -2786,9 +3120,15 @@ dma_channel_read(int channel)
 int
 dma_channel_write(int channel, uint16_t val)
 {
-    dma_t *dma_c;
-    int type;
-    int tc;
+    const dma_ctrl_t *ops;
+    dma_t            *dma_c;
+    void             *priv;
+    int               type;
+    int               tc;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->channel_write != NULL))
+        return ops->channel_write(channel, val, priv);
 
     if (!dma_xt8237_active())
         return dma_channel_write_legacy(channel, val);
@@ -2960,6 +3300,7 @@ dma_channel_read_only_legacy(int channel)
 {
     dma_t   *dma_c = &dma[channel];
     uint16_t temp;
+    uint32_t old_ac;
 
     if (dma_group_disabled(channel))
         return (DMA_NODATA);
@@ -2975,8 +3316,9 @@ dma_channel_read_only_legacy(int channel)
     dma_sg_load(dma_c);
 
     if (!dma_at && !channel)
-        is_nec ? refreshread_vx0() : refreshread();
+        (is_nec && !xtce_active()) ? refreshread_vx0() : refreshread();
 
+    old_ac = dma_c->ac;
     if (dma_eisa) {
         /* An EISA channel moves its width, or less at an odd start or the
            end of a count by bytes, and steps the address by what it moved. */
@@ -3025,6 +3367,8 @@ dma_channel_read_only_legacy(int channel)
                 dma_c->ac = (dma_c->ac & 0xfffe0000 & dma_mask) | ((dma_c->ac + 2) & 0x1ffff);
         }
     }
+
+    dma_pc98_adjust_page(channel, old_ac);
 
     dma_stat_rq |= (1 << channel);
 
@@ -3057,6 +3401,7 @@ dma_channel_read_legacy(int channel)
 {
     dma_t   *dma_c = &dma[channel];
     uint16_t temp;
+    uint32_t old_ac;
     int      tc = 0;
 
     if (dma_group_disabled(channel))
@@ -3074,8 +3419,9 @@ dma_channel_read_legacy(int channel)
     dma_sg_load(dma_c);
 
     if (!dma_at && !channel)
-        is_nec ? refreshread_vx0() : refreshread();
+        (is_nec && !xtce_active()) ? refreshread_vx0() : refreshread();
 
+    old_ac = dma_c->ac;
     if (dma_eisa) {
         /* An EISA channel moves its width, or less at an odd start or the
            end of a count by bytes, and steps the address by what it moved. */
@@ -3124,6 +3470,8 @@ dma_channel_read_legacy(int channel)
                 dma_c->ac = (dma_c->ac & 0xfffe0000 & dma_mask) | ((dma_c->ac + 2) & 0x1ffff);
         }
     }
+
+    dma_pc98_adjust_page(channel, old_ac);
 
     dma_stat_rq |= (1 << channel);
 
@@ -3226,7 +3574,7 @@ dma_channel_write_legacy(int channel, uint16_t val)
         tc = dma_count_out(channel);
 
     /* A scatter-gather list or a chain gives EOP only where it chose EOP. */
-    if (sg ? tc : (dma_m & (1 << channel)))
+    if (sg ? (dma_m & (1 << channel)) : tc)
         return DMA_OVER;
 
     return 0;
@@ -3330,6 +3678,17 @@ dma_ps2_run(int channel)
 int
 dma_mode(int channel)
 {
+    const dma_ctrl_t *ops;
+    void             *priv;
+
+    ops = dma_owner_ops(channel, &priv);
+    if ((ops != NULL) && (ops->mode != NULL))
+        return ops->mode(channel, priv);
+
+    /* Callers pass a configured channel number, which can be out of range. */
+    if ((channel < 0) || (channel > 7))
+        return 0;
+
     return (dma[channel].mode);
 }
 
@@ -3340,6 +3699,16 @@ dma_bm_read(uint32_t PhysAddress, uint8_t *DataRead, uint32_t TotalSize, int Tra
     uint32_t n;
     uint32_t n2;
     uint8_t  bytes[4] = { 0, 0, 0, 0 };
+
+    n = mem_read_phys_block(DataRead, PhysAddress, TotalSize);
+    if (n == TotalSize)
+        return;
+
+    /* Do the rest the slow way, keeping the transfer alignment. */
+    n &= ~(TransferSize - 1);
+    PhysAddress += n;
+    DataRead += n;
+    TotalSize -= n;
 
     n  = TotalSize & ~(TransferSize - 1);
     n2 = TotalSize - n;
@@ -3360,26 +3729,32 @@ dma_bm_read(uint32_t PhysAddress, uint8_t *DataRead, uint32_t TotalSize, int Tra
 void
 dma_bm_write(uint32_t PhysAddress, const uint8_t *DataWrite, uint32_t TotalSize, int TransferSize)
 {
-    uint32_t n;
-    uint32_t n2;
-    uint8_t  bytes[4] = { 0, 0, 0, 0 };
+    uint32_t       n;
+    uint32_t       n2;
+    uint8_t        bytes[4] = { 0, 0, 0, 0 };
 
-    n  = TotalSize & ~(TransferSize - 1);
-    n2 = TotalSize - n;
+    n = mem_write_phys_block(DataWrite, PhysAddress, TotalSize);
+    if (n != TotalSize) {
+        /* Do the rest the slow way, keeping the transfer alignment. */
+        n &= ~(TransferSize - 1);
+        PhysAddress += n;
+        DataWrite += n;
+        TotalSize -= n;
 
-    /* Do the divisible block, if there is one. */
-    if (n) {
-        for (uint32_t i = 0; i < n; i += TransferSize)
-            mem_write_phys((void *) &(DataWrite[i]), PhysAddress + i, TransferSize);
+        n  = TotalSize & ~(TransferSize - 1);
+        n2 = TotalSize - n;
+
+        /* Do the divisible block, if there is one. */
+        if (n) {
+            for (uint32_t i = 0; i < n; i += TransferSize)
+                mem_write_phys((void *) &(DataWrite[i]), PhysAddress + i, TransferSize);
+        }
+
+        /* Do the non-divisible block, if there is one. */
+        if (n2) {
+            mem_read_phys((void *) bytes, PhysAddress + n, TransferSize);
+            memcpy(bytes, (void *) &(DataWrite[n]), n2);
+            mem_write_phys((void *) bytes, PhysAddress + n, TransferSize);
+        }
     }
-
-    /* Do the non-divisible block, if there is one. */
-    if (n2) {
-        mem_read_phys((void *) bytes, PhysAddress + n, TransferSize);
-        memcpy(bytes, (void *) &(DataWrite[n]), n2);
-        mem_write_phys((void *) bytes, PhysAddress + n, TransferSize);
-    }
-
-    if (dma_at)
-        mem_invalidate_range(PhysAddress, PhysAddress + TotalSize - 1);
 }

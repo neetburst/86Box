@@ -32,7 +32,9 @@
 #include <86box/cdrom_image.h>
 #include <86box/mo.h>
 #include <86box/rdisk.h>
+#include <86box/runctl.h>
 #include <86box/scsi_tape.h>
+#include <86box/md.h>
 #include <86box/scsi_disk.h>
 #include <86box/plat.h>
 #include <86box/ui.h>
@@ -96,11 +98,15 @@ cartridge_eject(uint8_t id)
 void
 floppy_mount(uint8_t id, char *fn, uint8_t wp)
 {
-    fdd_close(id);
-    ui_writeprot[id] = wp;
-    fdd_load(id, fn);
+    fdd_drive_t *drv = &drives[id];
 
-    ui_sb_update_icon_state(SB_FLOPPY | id, strlen(floppyfns[id]) ? 0 : 1);
+    runctl_pause_wait(RUN_PAUSE_SYNC);
+    fdd_close(drv);
+    drv->read_only = wp;
+    fdd_load(drv, fn);
+    runctl_resume(RUN_PAUSE_SYNC);
+
+    ui_sb_update_icon_state(SB_FLOPPY | id, strlen(drv->image_path) ? 0 : 1);
 
     ui_sb_update_tip(SB_FLOPPY | id);
 
@@ -110,7 +116,11 @@ floppy_mount(uint8_t id, char *fn, uint8_t wp)
 void
 floppy_eject(uint8_t id)
 {
-    fdd_close(id);
+    fdd_drive_t *drv = &drives[id];
+
+    runctl_pause_wait(RUN_PAUSE_SYNC);
+    fdd_close(drv);
+    runctl_resume(RUN_PAUSE_SYNC);
 
     ui_sb_update_icon_state(SB_FLOPPY | id, 1);
 
@@ -301,6 +311,60 @@ tape_reload(uint8_t id)
     }
 
     ui_sb_update_tip(SB_TAPE | id);
+
+    config_save();
+}
+
+void
+md_eject(uint8_t id)
+{
+    md_t *dev = (md_t *) md_drives[id].priv;
+    if (!dev) return;
+
+    md_disk_close(dev);
+    if (md_drives[id].bus_type) {
+        /* Signal disk change to the emulated machine. */
+        md_insert(dev);
+    }
+
+    ui_sb_update_icon_state(SB_MD | id, 1);
+
+    ui_sb_update_tip(SB_MD | id);
+
+    config_save();
+}
+
+void
+md_mount(uint8_t id, char *fn, uint8_t wp)
+{
+    md_t *dev = (md_t *) md_drives[id].priv;
+    if (!dev) return;
+
+    md_disk_close(dev);
+    md_drives[id].read_only = wp;
+    md_load(dev, fn, 0);
+
+    ui_sb_update_icon_state(SB_MD | id, strlen(md_drives[id].image_path) ? 0 : 1);
+
+    ui_sb_update_tip(SB_MD | id);
+
+    config_save();
+}
+
+void
+md_reload(uint8_t id)
+{
+    md_t *dev = (md_t *) md_drives[id].priv;
+    if (!dev) return;
+
+    md_disk_reload(dev);
+    if (strlen(md_drives[id].image_path) == 0) {
+        ui_sb_update_icon_state(SB_MD | id, 1);
+    } else {
+        ui_sb_update_icon_state(SB_MD | id, 0);
+    }
+
+    ui_sb_update_tip(SB_MD | id);
 
     config_save();
 }

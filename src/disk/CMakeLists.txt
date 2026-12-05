@@ -16,6 +16,7 @@
 #
 
 add_library(hdd OBJECT
+    fat_image.c
     hdd.c
     hdd_image.c
     hdd_table.c
@@ -23,6 +24,7 @@ add_library(hdd OBJECT
     hdc_st506_xt.c
     hdc_st506_at.c
     hdc_st506_mca.c
+    hdc_st506_wd10.c
     hdc_xta.c
     hdc_xta_ps1.c
     hdc_esdi_at.c
@@ -31,6 +33,7 @@ add_library(hdd OBJECT
     hdc_ide.c
     hdc_ide_ali5213.c
     hdc_ide_opti611.c
+    hdc_ide_qd6500.c
     hdc_ide_cmd640.c
     hdc_ide_cmd646.c
     hdc_ide_pdc202xx.c
@@ -41,11 +44,16 @@ add_library(hdd OBJECT
     hdc_ide_um8673f.c
     hdc_ide_w83769f.c
     hdd_audio.c
+    # NEC PC-9801-27 SASI interface
+    pc98_sasi.c
+    pc98_hdi_import.c
+    hdc_pc98_sasi.c
 )
 
 add_library(rdisk OBJECT rdisk.c)
 
 add_library(mo OBJECT mo.c)
+add_library(md OBJECT md.c)
 
 add_subdirectory(minivhd)
 target_link_libraries(86Box minivhd)

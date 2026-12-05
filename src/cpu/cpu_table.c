@@ -1789,6 +1789,49 @@ const cpu_family_t cpu_families[] = {
         }
     },
     {
+        .package       = CPU_PKG_386EX,
+        .manufacturer  = "Intel",
+        .name          = "386EX",
+        .internal_name = "i386ex",
+        .cpus          = (const CPU[]) { /* 386EX uses the 386SX core; SMM and integrated peripherals not yet emulated. */
+            {
+                .name               = "25",
+                .cpu_type           = CPU_386SX,
+                .fpus               = fpus_80386,
+                .rspeed             = 25000000,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x2308,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 3
+            },
+            {
+                .name               = "33",
+                .cpu_type           = CPU_386SX,
+                .fpus               = fpus_80386,
+                .rspeed             = 33333333,
+                .multi              = 1,
+                .voltage            = 5000,
+                .edx_reset          = 0x2308,
+                .cpuid_model        = 0,
+                .cyrix_id           = 0,
+                .cpu_flags          = 0,
+                .mem_read_cycles    = 6,
+                .mem_write_cycles   = 6,
+                .cache_read_cycles  = 3,
+                .cache_write_cycles = 3,
+                .atclk_div          = 4
+            },
+            { .name = "", 0 }
+        }
+    },
+    {
         .package       = CPU_PKG_386SLC_IBM,
         .manufacturer  = "IBM",
         .name          = "386SLC",
@@ -4326,16 +4369,16 @@ const cpu_family_t cpu_families[] = {
                 .rspeed             = 75000000,
                 .multi              = 1.5,
                 .voltage            = 3520,
-				.edx_reset = 0x1542,
-				.cpuid_model = 0x1542,
-				.cyrix_id = 0,
-				.cpu_flags = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
-				.mem_read_cycles = 7,
-				.mem_write_cycles = 7,
-				.cache_read_cycles = 4,
-				.cache_write_cycles = 4,
-				.atclk_div = 9
-			},
+                .edx_reset          = 0x1542,
+                .cpuid_model        = 0x1542,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 7,
+                .mem_write_cycles   = 7,
+                .cache_read_cycles  = 4,
+                .cache_write_cycles = 4,
+                .atclk_div          = 9
+            },
             {
                 .name               = "125",
                 .cpu_type           = CPU_PENTIUMMMX,
@@ -4774,7 +4817,6 @@ const cpu_family_t cpu_families[] = {
             { .name = "", 0 }
         }
     },
-#ifdef USE_AMD_K5
     {
         .package       = CPU_PKG_SOCKET5_7,
         .manufacturer  = "AMD",
@@ -4840,13 +4882,19 @@ const cpu_family_t cpu_families[] = {
         .manufacturer  = "AMD",
         .name          = "K5 (Model 1/2/3)",
         .internal_name = "k5_5k86",
+        /* rspeed is the CLOCK, and on these parts it is not the P-rating: a
+           PR133 runs at 100 MHz. Model 0 above is the trap -- there the two
+           were equal, so copying the rating gave the right answer. The
+           EVEREST panel shipped with each InstLatx64 dump measures the clock
+           in the .name column. bus_speed is rspeed / multi, so the pairs
+           below give the 60 and 66.67 MHz buses these parts shipped on. */
         .cpus          = (const CPU[]) {
             {
                 .name               = "90 (PR120)",
                 .cpu_type           = CPU_5K86,
                 .fpus               = fpus_internal,
-                .rspeed             = 120000000,
-                .multi              = 2.0,
+                .rspeed             = 90000000,
+                .multi              = 1.5,
                 .voltage            = 3520,
                 .edx_reset          = 0x511,
                 .cpuid_model        = 0x511,
@@ -4856,14 +4904,14 @@ const cpu_family_t cpu_families[] = {
                 .mem_write_cycles   = 12,
                 .cache_read_cycles  = 6,
                 .cache_write_cycles = 6,
-                .atclk_div          = 14
+                .atclk_div          = 21/2
             },
             {
                 .name               = "100 (PR133)",
                 .cpu_type           = CPU_5K86,
                 .fpus               = fpus_internal,
-                .rspeed             = 133333333,
-                .multi              = 2.0,
+                .rspeed             = 100000000,
+                .multi              = 1.5,
                 .voltage            = 3520,
                 .edx_reset          = 0x514,
                 .cpuid_model        = 0x514,
@@ -4873,14 +4921,14 @@ const cpu_family_t cpu_families[] = {
                 .mem_write_cycles   = 12,
                 .cache_read_cycles  = 6,
                 .cache_write_cycles = 6,
-                .atclk_div          = 16
+                .atclk_div          = 12
             },
             {
                 .name               = "105 (PR150)",
                 .cpu_type           = CPU_5K86,
                 .fpus               = fpus_internal,
-                .rspeed             = 150000000,
-                .multi              = 2.5,
+                .rspeed             = 105000000,
+                .multi              = 1.75,
                 .voltage            = 3520,
                 .edx_reset          = 0x524,
                 .cpuid_model        = 0x524,
@@ -4890,14 +4938,14 @@ const cpu_family_t cpu_families[] = {
                 .mem_write_cycles   = 15,
                 .cache_read_cycles  = 7,
                 .cache_write_cycles = 7,
-                .atclk_div          = 35/2
+                .atclk_div          = 13
             },
             {
                 .name               = "116.7 (PR166)",
                 .cpu_type           = CPU_5K86,
                 .fpus               = fpus_internal,
-                .rspeed             = 166666666,
-                .multi              = 2.5,
+                .rspeed             = 116666666,
+                .multi              = 1.75,
                 .voltage            = 3520,
                 .edx_reset          = 0x524,
                 .cpuid_model        = 0x524,
@@ -4907,14 +4955,14 @@ const cpu_family_t cpu_families[] = {
                 .mem_write_cycles   = 15,
                 .cache_read_cycles  = 7,
                 .cache_write_cycles = 7,
-                .atclk_div          = 20
+                .atclk_div          = 14
             },
             {
                 .name               = "133 (PR200)",
                 .cpu_type           = CPU_5K86,
                 .fpus               = fpus_internal,
-                .rspeed             = 200000000,
-                .multi              = 3.0,
+                .rspeed             = 133333333,
+                .multi              = 2.0,
                 .voltage            = 3520,
                 .edx_reset          = 0x534,
                 .cpuid_model        = 0x534,
@@ -4924,12 +4972,11 @@ const cpu_family_t cpu_families[] = {
                 .mem_write_cycles   = 18,
                 .cache_read_cycles  = 9,
                 .cache_write_cycles = 9,
-                .atclk_div          = 24
+                .atclk_div          = 16
             },
             { .name = "", 0 }
         }
     },
-#endif /* USE_AMD_K5 */
     {
         .package       = CPU_PKG_SOCKET5_7,
         .manufacturer  = "AMD",
@@ -6582,6 +6629,103 @@ const cpu_family_t cpu_families[] = {
         }
     },
     {
+        /* DIR0 4xh, the low nibble the core multiplier (Table 3-11: 0001b
+           x6, 0100b x7, 0101b x8, 0111b x5, for DIR1 30h-4Fh); DIR1 34h,
+           revision 2.4; EDX at RESET 04h:DIR0 (Table 3-1). */
+        .package       = CPU_PKG_GXM,
+        .manufacturer  = "Cyrix",
+        .name          = "MediaGX MMX",
+        .internal_name = "mediagxm",
+        .cpus          = (const CPU[]) {
+            {
+                .name               = "166",
+                .cpu_type           = CPU_CxGX1,
+                .fpus               = fpus_internal,
+                .rspeed             = 166666666,
+                .multi              = 5.0,
+                .voltage            = 2900,
+                .edx_reset          = 0x447,
+                .cpuid_model        = 0x544,
+                .cyrix_id           = 0x3447,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 20
+            },
+            {
+                .name               = "180",
+                .cpu_type           = CPU_CxGX1,
+                .fpus               = fpus_internal,
+                .rspeed             = 180000000,
+                .multi              = 6.0,
+                .voltage            = 2900,
+                .edx_reset          = 0x441,
+                .cpuid_model        = 0x544,
+                .cyrix_id           = 0x3441,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 16,
+                .mem_write_cycles   = 16,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 22
+            },
+            {
+                .name               = "200",
+                .cpu_type           = CPU_CxGX1,
+                .fpus               = fpus_internal,
+                .rspeed             = 200000000,
+                .multi              = 6.0,
+                .voltage            = 2900,
+                .edx_reset          = 0x441,
+                .cpuid_model        = 0x544,
+                .cyrix_id           = 0x3441,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 8,
+                .cache_write_cycles = 8,
+                .atclk_div          = 24
+            },
+            {
+                .name               = "233",
+                .cpu_type           = CPU_CxGX1,
+                .fpus               = fpus_internal,
+                .rspeed             = 233333333,
+                .multi              = 7.0,
+                .voltage            = 2900,
+                .edx_reset          = 0x444,
+                .cpuid_model        = 0x544,
+                .cyrix_id           = 0x3444,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 21,
+                .mem_write_cycles   = 21,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 28
+            },
+            {
+                .name               = "266",
+                .cpu_type           = CPU_CxGX1,
+                .fpus               = fpus_internal,
+                .rspeed             = 266666666,
+                .multi              = 8.0,
+                .voltage            = 2900,
+                .edx_reset          = 0x445,
+                .cpuid_model        = 0x544,
+                .cyrix_id           = 0x3445,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 24,
+                .mem_write_cycles   = 24,
+                .cache_read_cycles  = 10,
+                .cache_write_cycles = 10,
+                .atclk_div          = 32
+            },
+            { .name = "", 0 }
+        }
+    },
+    {
         .package       = CPU_PKG_SOCKET5_7,
         .manufacturer  = "Cyrix",
         .name          = "MII",
@@ -7956,6 +8100,23 @@ const cpu_family_t cpu_families[] = {
                 .cache_read_cycles  = 13,
                 .cache_write_cycles = 13,
                 .atclk_div          = 51
+            },
+            { /* out of spec */
+                .name               = "450A",
+                .cpu_type           = CPU_PENTIUM2D,
+                .fpus               = fpus_internal,
+                .rspeed             = 450000000,
+                .multi              = 4.5,
+                .voltage            = 2050,
+                .edx_reset          = 0x665,
+                .cpuid_model        = 0x665,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 41,
+                .mem_write_cycles   = 41,
+                .cache_read_cycles  = 14,
+                .cache_write_cycles = 14,
+                .atclk_div          = 54
             },
             {
                 .name               = "466",

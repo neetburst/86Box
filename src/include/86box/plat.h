@@ -47,11 +47,31 @@ enum {
     STRING_CDROM_LOAD_MDSX_ERROR,     /* "Unable to load image \"%s\": %1 is missing..." */
     STRING_CDROM_LOAD_AARU_ERROR,     /* "Unable to load image \"%s\": %1 is missing..." */
     STRING_CDROM_DVD_IN_CD_DRIVE,     /* "DVD image \"%s\" in a CD-only drive..." */
+    STRING_CDROM_IMAGE_TOO_LARGE,     /* "Image \"%s\" exceeds drive capacity and will be ignored." */
     STRING_CHARDEV_CONNECT_ERROR,     /* "%s: Could not connect to %s: %s" */
     STRING_CHARDEV_CREATE_ERROR,      /* "%s: Could not create %s: %s" */
     STRING_CHARDEV_ATTACHED,          /* "%s: Attached to %s" */
     STRING_CHARDEV_VCON_IN_USE,       /* "%s: Virtual console already in use by %s" */
     STRING_CHARDEV_TERMINAL_ERROR,    /* "%s: Could not create terminal: %s" */
+#ifdef USE_VFIO
+    STRING_VFIO_NO_CONTAINER,         /* "VFIO: Could not open /dev/vfio/vfio: %s..." */
+    STRING_VFIO_INVALID_LOCATION,     /* "VFIO %s: Invalid device location." */
+    STRING_VFIO_DEVICE_NOT_FOUND,     /* "VFIO %s: Device not found." */
+    STRING_VFIO_NO_IOMMU_GROUP,       /* "VFIO %s: Device has no IOMMU group..." */
+    STRING_VFIO_NOT_BOUND,            /* "VFIO %s: Device is not bound to vfio-pci." */
+    STRING_VFIO_GROUP_OPEN_ERROR,     /* "VFIO %s: Could not open IOMMU group %d: %s" */
+    STRING_VFIO_GROUP_NOT_VIABLE,     /* "VFIO %s: IOMMU group %d is not viable..." */
+    STRING_VFIO_DMA_ERROR,            /* "VFIO: Could not map guest memory for DMA: %s..." */
+    STRING_VFIO_ROM_FILE_FALLBACK,    /* "VFIO %s: Could not read ROM file \"%s\"; using the device's own ROM." */
+    STRING_VFIO_ROM_FILE_DISABLED,    /* "VFIO %s: Could not read ROM file \"%s\"; the ROM is disabled." */
+    STRING_VFIO_ROM_INVALID,          /* "VFIO %s: The ROM looks invalid..." */
+    STRING_VFIO_SETUP_QUESTION,       /* "VFIO: These devices must be bound to vfio-pci..." */
+    STRING_VFIO_SETUP_ACCESS,         /* "VFIO: Administrator rights are required..." */
+    STRING_VFIO_SETUP_GROUP,          /* "These devices were not selected, but share an IOMMU group..." */
+    STRING_VFIO_SETUP_REFUSED,        /* "VFIO %s: IOMMU group %d also contains %s..." */
+    STRING_VFIO_SETUP_FAILED,         /* "VFIO: Could not prepare the devices for passthrough:\n%s" */
+    STRING_VFIO_SETUP_MANUAL,         /* "VFIO: Administrator rights could not be requested..." */
+#endif
     /* A configuration naming hardware this build does not have. */
     STRING_UNSUPPORTED_TITLE,
     STRING_UNSUPPORTED_TEXT,
@@ -80,6 +100,9 @@ enum {
     STRING_UNSUPPORTED_MEMORY,
     STRING_UNSUPPORTED_ROM,
     STRING_UNSUPPORTED_RTC,
+    /* A configured USB device that could not be attached at boot. */
+    STRING_USB_NO_PORT,
+    STRING_USB_NO_CONTROLLER,
 };
 
 struct plat_device_vol_locked_t
@@ -152,6 +175,7 @@ extern int      infocus;
 extern char     emu_version[200]; /* version ID string */
 extern int      rctrl_is_lalt;
 extern int      update_icons;
+extern int      usb_activity;
 
 extern int kbd_req_capture;
 extern int hide_status_bar;
@@ -179,8 +203,8 @@ extern void    *plat_mmap(size_t size, uint8_t executable, uint8_t* large);
 extern void     plat_munmap(void *ptr, size_t size);
 extern uint64_t plat_timer_read(void);
 extern uint32_t plat_get_ticks(void);
+extern uint64_t plat_get_ns(void); /* monotonic host time; the pacing loop's clock */
 extern void     plat_delay_ms(uint32_t count);
-extern void     plat_pause(int p);
 extern void     plat_mouse_capture(int on);
 extern int      plat_vidapi(const char *name);
 extern char    *plat_vidapi_name(int api);
@@ -188,6 +212,8 @@ extern void     plat_resize(int x, int y, int monitor_index);
 extern void     plat_resize_request(int x, int y, int monitor_index);
 extern int      plat_language_code(char *langcode);
 extern void     plat_language_code_r(int id, char *outbuf, int len);
+/* The language code of the UI as it is shown: the one chosen, or the host's for the system language. */
+extern void     plat_ui_language(char *outbuf, int len);
 extern void     plat_get_cpu_string(char *outbuf, uint8_t len);
 #ifdef _WIN32
 extern void     plat_get_system_directory(char *outbuf);
@@ -229,6 +255,9 @@ extern void mo_reload(uint8_t id);
 extern void tape_eject(uint8_t id);
 extern void tape_mount(uint8_t id, char *fn, uint8_t wp);
 extern void tape_reload(uint8_t id);
+extern void md_eject(uint8_t id);
+extern void md_mount(uint8_t id, char *fn, uint8_t wp);
+extern void md_reload(uint8_t id);
 extern int     plat_is_block_device(const char *path);
 extern int64_t plat_get_block_device_size(const char *path);
 

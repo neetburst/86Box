@@ -29,7 +29,6 @@
 #include <math.h>
 #include <86box/86box.h>
 #include "cpu.h"
-#include "808x_marty_86box.h"
 #include <86box/io.h>
 #include <86box/timer.h>
 #include <86box/pit.h>
@@ -41,6 +40,7 @@
 #include <86box/vid_cga.h>
 #include <86box/vid_cga_comp.h>
 #include <86box/plat_unused.h>
+#include "xtce_86box.h"
 
 #define CGA_RGB       0
 #define CGA_COMPOSITE 1
@@ -109,7 +109,7 @@ cga_out(uint16_t addr, uint8_t val, void *priv)
                 // Recalc the timings if we are writing any invalid CRTC register or a valid CRTC register 
                 // except the CURSOR and LIGHT PEN registers
                 if ((cga->crtcreg < 0xe) || (cga->crtcreg > 0x11)) {
-                    cga->fullchange = changeframecount;
+                    cga->fullchange = monitors[cga->monitor_used].mon_changeframecount;
                     cga_recalctimings(cga);
 
                     if (cga->crtcreg == 3)
@@ -210,26 +210,38 @@ cga_pravetz_in(UNUSED(uint16_t addr), void *priv)
     return (cga->fontbase >> 8);
 }
 
-void
-cga_waitstates(UNUSED(void *priv))
+/* The CPU gets VRAM on the boundaries of the CGA's free-running 16-hdot memory
+   cycle, so the wait follows from where the CGA is, not from the CPU's counter. */
+static int
+cga_slot_waitstates(cga_t *cga)
 {
-    /*
-     * NOCONA_CGA_WAIT_PHASE_808X_UPDATE_V1
-     *
-     * The Marty-derived CPU has already selected the physical CGA slot in T2
-     * and emitted the corresponding Tw clocks before invoking this callback.
-     * Charging the legacy countdown here would double the delay and, more
-     * importantly, would put VRAM/snow side effects back on the wrong edge.
-     */
+    uint64_t       remaining = timer_get_remaining_u64(&cga->timer);
+    const uint64_t hdot      = CGACONST / 8;
+    uint64_t       elapsed;
+
+    if (!cga->linepos)
+        elapsed = (remaining < cga->dispontime) ? (cga->dispontime - remaining) : 0;
+    else
+        elapsed = cga->dispontime + ((remaining < cga->dispofftime) ? (cga->dispofftime - remaining) : 0);
+
+    const unsigned pos   = (unsigned) ((cga->slot_phase + (elapsed / hdot)) & 0x0f);
+    const unsigned delta = (16 - pos) & 0x0f;
+
+    return 3 + (int) ((delta + 2) / 3);
+}
+
+void
+cga_waitstates(void *priv)
+{
     static const uint8_t legacy_waits[16] = {
         3, 4, 5, 6, 7, 8, 4, 5,
         6, 7, 8, 4, 5, 6, 7, 8
     };
 
-    if (m808x_86box_active())
-        return;
-
-    cycles -= legacy_waits[cycles & 0x0f];
+    if (xtce_active())
+        cycles -= cga_slot_waitstates((cga_t *) priv);
+    else
+        cycles -= legacy_waits[cycles & 0x0f];
 }
 
 void
@@ -244,6 +256,15 @@ cga_write(uint32_t addr, uint8_t val, void *priv)
         cga->charbuffer[offset | 1] = cga->vram[addr & DEVICE_VRAM_MASK];
     }
     cga_waitstates(cga);
+}
+
+/* For the memory viewer: no wait states, and no snow. */
+static uint8_t *
+cga_debug_ptr(uint32_t addr, UNUSED(int write), void *priv)
+{
+    cga_t *cga = (cga_t *) priv;
+
+    return &cga->vram[addr & DEVICE_VRAM_MASK];
 }
 
 uint8_t
@@ -762,6 +783,12 @@ cga_poll(void *priv)
     int      ys_temp;
     int      old_ma;
 
+    /* This instance may be the secondary display; every blit and size macro used
+       below resolves through monitor_index_global, so bind it to this card. */
+    const int prev_monitor_index = monitor_index_global;
+
+    monitor_index_global = cga->monitor_used;
+
     if (!cga->linepos) {
         timer_advance_u64(&cga->timer, cga->dispofftime);
         cga->cgastat |= 1;
@@ -823,6 +850,7 @@ cga_poll(void *priv)
             cga->displine = 0;
     } else {
         timer_advance_u64(&cga->timer, cga->dispontime);
+        cga->slot_phase = (cga->slot_phase + ((cga->crtc[CGA_CRTC_HTOTAL] + 1) * ((cga->cgamode & CGA_MODE_FLAG_HIGHRES) ? 8 : 16))) & 0x0f;
 
         video_lightpen_hsync();
         cga->linepos = 0;
@@ -971,11 +999,16 @@ cga_poll(void *priv)
                 cga->charbuffer[x] = cga->vram[((cga->memaddr << 1) + x) & DEVICE_VRAM_MASK];
         }
     }
+
+    monitor_index_global = prev_monitor_index;
 }
 
 void
 cga_init(cga_t *cga)
 {
+    /* For the memory viewer; here, as machines with the card built in map
+       the same handlers. */
+    mem_debug_add(cga_read, cga_write, cga_debug_ptr);
     timer_add(&cga->timer, cga_poll, cga, 1);
     cga->composite = 0;
 }

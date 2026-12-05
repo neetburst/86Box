@@ -56,6 +56,7 @@ static const struct {
     { &lpt_dac_stereo_device },
     { &lpt_dac_ftl_device },
     { &lpt_dac_soundjr_device },
+    { &lpt_msound_device },
     { &lpt_adlipt_device },
     { &lpt_opl3_device },
     { &lpt_cms_device },
@@ -65,16 +66,22 @@ static const struct {
     { &lpt_prt_ps_device },
     { &lpt_prt_pcl_device },
     { &lpt_hasp_savquest_device },
+    { &lpt_bpfdd_device },
+    { &lpt_bpmcd_device },
     { &char_pipe_lpt_device },
     { &char_file_lpt_device },
     { &char_loopback_lpt_device },
 
     { &char_serial_passthrough_com_device },
+    { &char_modem_device },
     { &char_pipe_com_device },
     { &char_file_com_device },
     { &char_stdio_com_device },
     { &char_loopback_com_device },
     { &char_fujinet_com_device },
+#ifdef USE_AUTOMATION
+    { &char_automation_com_device },
+#endif
 
     { 0 }
     // clang-format on

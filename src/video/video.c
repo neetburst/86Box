@@ -27,6 +27,9 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include <math.h>
+#ifdef __APPLE__
+#    include <pthread/qos.h>
+#endif
 #define HAVE_STDARG_H
 #include <86box/86box.h>
 #include "cpu.h"
@@ -43,6 +46,7 @@
 #include <86box/thread.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
+#include <86box/automation.h>
 
 #include <minitrace/minitrace.h>
 
@@ -214,6 +218,8 @@ typedef struct blit_data_struct {
     event_t  *wake_blit_thread;
     event_t  *blit_complete;
     event_t  *buffer_not_in_use;
+    void (*release_target)(void *);
+    void *release_target_opaque;
 } blit_data_t;
 
 static uint32_t cga_2_table[16];
@@ -271,6 +277,16 @@ video_wait_for_buffer_monitor(int monitor_index)
     while (blit_data_ptr->buffer_in_use)
         thread_wait_event(blit_data_ptr->buffer_not_in_use, -1);
     thread_reset_event(blit_data_ptr->buffer_not_in_use);
+}
+
+void
+video_set_target_release_monitor(int monitor_index, void (*release)(void *), void *opaque)
+{
+    blit_data_t *data = monitors[monitor_index].mon_blit_data_ptr;
+    if (data) {
+        data->release_target        = release;
+        data->release_target_opaque = opaque;
+    }
 }
 
 static png_structp png_ptr[MONITORS_NUM];
@@ -414,6 +430,12 @@ static void
 blit_thread(void *param)
 {
     blit_data_t *data = param;
+
+#ifdef __APPLE__
+    /* The emulation thread blocks on this thread twice per displayed
+       frame; default QoS makes those waits E-core-latency-bound. */
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#endif
     while (data->thread_run) {
         thread_wait_event(data->wake_blit_thread, -1);
         thread_reset_event(data->wake_blit_thread);
@@ -438,6 +460,8 @@ video_blit_memtoscreen_monitor(int x, int y, int w, int h, int monitor_index)
         return;
 
     video_wait_for_blit_monitor(monitor_index);
+
+    automation_frame(x, y, w, h, monitor_index);
 
     monitors[monitor_index].mon_blit_data_ptr->busy          = 1;
     monitors[monitor_index].mon_blit_data_ptr->buffer_in_use = 1;
@@ -808,6 +832,8 @@ video_monitor_init(int index)
     monitors[index].mon_ysize                            = 480;
     monitors[index].mon_res_x                            = 640;
     monitors[index].mon_res_y                            = 480;
+    monitors[index].mon_picture_x                        = 640;
+    monitors[index].mon_picture_y                        = 480;
     monitors[index].mon_scrnsz_x                         = 640;
     monitors[index].mon_scrnsz_y                         = 480;
     monitors[index].mon_efscrnsz_y                       = 480;
@@ -843,7 +869,10 @@ video_monitor_close(int monitor_index)
     if (monitors[monitor_index].target_buffer == NULL) {
         return;
     }
-    monitors[monitor_index].mon_blit_data_ptr->thread_run = 0;
+    blit_data_t *data = monitors[monitor_index].mon_blit_data_ptr;
+    if (data->release_target)
+        data->release_target(data->release_target_opaque);
+    data->thread_run = 0;
     thread_set_event(monitors[monitor_index].mon_blit_data_ptr->wake_blit_thread);
     thread_wait(monitors[monitor_index].mon_blit_data_ptr->blit_thread);
     if (monitor_index >= 1)
@@ -915,7 +944,7 @@ video_init(void)
 
     video_8togs = calloc(4, 256);
     for (uint16_t c = 0; c < 256; c++)
-        video_8togs[c] = c | (c << 16) | (c << 24);
+        video_8togs[c] = c | (c << 8) | (c << 16);
 
     video_8to32 = calloc(4, 256);
     for (uint16_t c = 0; c < 256; c++)

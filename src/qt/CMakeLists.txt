@@ -81,6 +81,22 @@ else()
     include_directories(${Qt5Gui_PRIVATE_INCLUDE_DIRS})
 endif()
 
+# The MSYS2 static Qt 6 finds its third-party libraries through CMake
+# modules that don't know about their static dependencies, so append
+# those to the imported targets to keep them after the library itself
+# on the link line.
+if(QT_STATIC AND MINGW AND USE_QT6)
+    find_package(PkgConfig REQUIRED)
+    if(TARGET TIFF::TIFF)
+        pkg_check_modules(LIBTIFF libtiff-4)
+        set_property(TARGET TIFF::TIFF APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${LIBTIFF_STATIC_LIBRARIES})
+    endif()
+    if(TARGET OpenSSL::Crypto)
+        pkg_check_modules(LIBCRYPTO libcrypto)
+        set_property(TARGET OpenSSL::Crypto APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${LIBCRYPTO_STATIC_LIBRARIES})
+    endif()
+endif()
+
 # TODO: Is this the correct way to do this, and is it required on any
 # other platforms or with Qt 5?
 if(APPLE AND USE_QT6 AND VCPKG_TOOLCHAIN)
@@ -139,23 +155,34 @@ add_library(ui STATIC
     qt_about.cpp
     qt_about.hpp
 
+    qt_pageddialog.cpp
+    qt_pageddialog.hpp
+    qt_pageddialog.ui
+
     qt_preferences.cpp
     qt_preferences.hpp
-    qt_preferences.ui
 
+    qt_preferencesgeneral.cpp
+    qt_preferencesgeneral.hpp
+    qt_preferencesgeneral.ui
     qt_preferencesemulator.cpp
     qt_preferencesemulator.hpp
     qt_preferencesemulator.ui
+    qt_preferencessound.cpp
+    qt_preferencessound.hpp
+    qt_preferencessound.ui
     qt_preferencesinput.cpp
     qt_preferencesinput.hpp
     qt_preferencesinput.ui
     qt_preferenceskeybindings.cpp
     qt_preferenceskeybindings.hpp
     qt_preferenceskeybindings.ui
+    qt_preferencesmanager.cpp
+    qt_preferencesmanager.hpp
+    qt_preferencesmanager.ui
 
     qt_settings.cpp
     qt_settings.hpp
-    qt_settings.ui
 
     qt_settingsmachine.cpp
     qt_settingsmachine.hpp
@@ -172,6 +199,9 @@ add_library(ui STATIC
     qt_settingsnetwork.cpp
     qt_settingsnetwork.hpp
     qt_settingsnetwork.ui
+
+    qt_slirpforwardingdialog.cpp
+    qt_slirpforwardingdialog.hpp
     qt_settingsports.cpp
     qt_settingsports.hpp
     qt_settingsports.ui
@@ -190,6 +220,10 @@ add_library(ui STATIC
     qt_settingsotherperipherals.cpp
     qt_settingsotherperipherals.hpp
     qt_settingsotherperipherals.ui
+    qt_settingspcmcia.cpp
+    qt_settingspcmcia.hpp
+    qt_pccard_menu.cpp
+    qt_pccard_menu.hpp
     qt_settings_bus_tracking.cpp
     qt_settings_bus_tracking.hpp
     qt_settings_completer.cpp
@@ -213,6 +247,9 @@ add_library(ui STATIC
     qt_newfloppydialog.cpp
     qt_newfloppydialog.hpp
     qt_newfloppydialog.ui
+
+    qt_newflashdialog.cpp
+    qt_newflashdialog.hpp
     qt_harddiskdialog.cpp
     qt_harddiskdialog.hpp
     qt_harddiskdialog.ui
@@ -229,10 +266,21 @@ add_library(ui STATIC
     qt_soundgain.cpp
     qt_soundgain.ui
 
+    qt_fmradiodialog.hpp
+    qt_fmradiodialog.cpp
+
+    qt_tvstationsdialog.hpp
+    qt_tvstationsdialog.cpp
+
+    qt_midilcd.hpp
+    qt_midilcd.cpp
+
     qt_styleoverride.cpp
     qt_styleoverride.hpp
     qt_util.hpp
     qt_util.cpp
+    qt_video_input.hpp
+    qt_video_input.cpp
 
     qt_unixmanagerfilter.cpp
     qt_unixmanagerfilter.hpp
@@ -240,9 +288,22 @@ add_library(ui STATIC
     qt_vulkanwindowrenderer.hpp
     qt_vulkanwindowrenderer.cpp
 
+    qt_pcidevicelist.hpp
+    qt_pcidevicelist.cpp
+    qt_pcidevicelist.ui
+
     qt_mcadevicelist.hpp
     qt_mcadevicelist.cpp
     qt_mcadevicelist.ui
+
+    qt_eisadevicelist.hpp
+    qt_eisadevicelist.cpp
+    qt_eisadevicelist.ui
+
+    qt_memoryviewer.hpp
+    qt_memoryviewer.cpp
+    qt_disasm.hpp
+    qt_disasm.cpp
 
     qt_mediahistorymanager.cpp
     qt_mediahistorymanager.hpp
@@ -266,9 +327,6 @@ add_library(ui STATIC
     qt_vmmanager_detailsection.ui
     qt_vmmanager_listviewdelegate.hpp
     qt_vmmanager_listviewdelegate.cpp
-    qt_vmmanager_preferences.cpp
-    qt_vmmanager_preferences.hpp
-    qt_vmmanager_preferences.ui
     qt_vmmanager_main.hpp
     qt_vmmanager_main.cpp
     qt_vmmanager_main.ui
@@ -283,7 +341,6 @@ add_library(ui STATIC
     qt_vmmanager_mainwindow.ui
 
     ../qt_resources.qrc
-    ./qdarkstyle/dark/darkstyle.qrc
 
     qt_openglshadermanagerdialog.hpp
     qt_openglshadermanagerdialog.cpp
@@ -318,15 +375,27 @@ if(NOT Vulkan_INCLUDE_DIRS)
     message(FATAL_ERROR "Vulkan headers (vulkan/vulkan.h) not found")
 endif()
 
+if(RDV2X_DEBUG_MENU AND RDV2X_FOUNDATION AND RDV2X_REGISTER_RESEARCH_CARDS)
+    target_compile_definitions(ui PRIVATE RDV2X_DEBUG_MENU)
+endif()
+
 add_library(osd_backend OBJECT ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp ${OSD_DIR}/imgui/imgui_impl_vulkan.cpp)
 set_target_properties(osd_backend PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 target_include_directories(osd_backend PRIVATE ${OSD_DIR}/imgui ${Vulkan_INCLUDE_DIRS})
 target_link_libraries(86Box osd_backend)
 
+# The memory viewer's disassembler, Zydis, from its copy in zydis/.
+if(DISASM)
+    add_subdirectory(zydis)
+    target_compile_definitions(ui PRIVATE USE_DISASM)
+    target_link_libraries(ui PRIVATE zydis)
+endif()
+
 target_sources(ui PRIVATE qt_osd.cpp qt_osd.hpp qt_osd_raster.cpp qt_osd_raster.hpp)
 target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
 
 if(EMU_BUILD_NUM)
+    add_compile_definitions(UPDATE_CHECK)
     target_sources(ui PRIVATE
         qt_updatecheck.cpp
         qt_updatecheck.hpp
@@ -339,19 +408,25 @@ if(EMU_BUILD_NUM)
     )
 endif()
 
-if(RTMIDI)
-    target_compile_definitions(ui PRIVATE USE_RTMIDI)
+if(DISCORD)
+    target_sources(ui PRIVATE
+        qt_vmmanager_discord.cpp
+        qt_vmmanager_discord.hpp
+        qt_vmmanager_discordclient.cpp
+        qt_vmmanager_discordclient.hpp
+    )
 endif()
 
-if(WACOM)
-    target_compile_definitions(ui PRIVATE USE_WACOM)
+if(RTMIDI)
+    target_compile_definitions(ui PRIVATE USE_RTMIDI)
 endif()
 
 if(WIN32)
     enable_language(RC)
     target_sources(86Box PUBLIC 86Box-qt.rc)
     target_sources(plat PRIVATE win_dynld.c)
-    target_link_libraries(86Box dwmapi SetupAPI)
+    # winmm: qt_main.cpp sets the timer resolution with timeBeginPeriod; RtMidi used to bring it in.
+    target_link_libraries(86Box dwmapi SetupAPI winmm)
 
     # CMake 3.22 messed this up for clang/clang++
     # See https://gitlab.kitware.com/cmake/cmake/-/issues/22611
@@ -384,7 +459,7 @@ else()
         else()
             target_link_libraries(86Box ${SDL2_LIBRARIES})
         endif()
-        add_compile_definitions(-DUSE_SDL2_LIB=1)
+        add_compile_definitions(USE_SDL2_LIB=1)
     else()
         find_package(SDL3 REQUIRED)
         include_directories(${SDL3_INCLUDE_DIRS})
@@ -452,8 +527,6 @@ if (WIN32)
     target_sources(ui PRIVATE
         qt_winrawinputfilter.hpp
         qt_winrawinputfilter.cpp
-        qt_vmmanager_windarkmodefilter.hpp
-        qt_vmmanager_windarkmodefilter.cpp
         qt_winmanagerfilter.hpp
         qt_winmanagerfilter.cpp
     )
@@ -480,7 +553,7 @@ if (LIBRASHADER)
     if (LIBRASHADER_STATIC)
         if (LIBRASHADER_STATIC_FIND_LIB)
             find_library(LIBRASHADER_STATIC_LIB liblibrashader_capi.a REQUIRED)
-            target_link_libraries(ui PRIVATE "${LIBRASHADER_STATIC_LIB}" ntdll userenv)
+            target_link_libraries(ui PRIVATE "${LIBRASHADER_STATIC_LIB}" ntdll userenv synchronization)
         else()
             target_link_libraries(ui PRIVATE librashader_capi)
         endif()
@@ -492,7 +565,27 @@ endif()
 if(WIN32)
     if(STATIC_BUILD)
         # needed for static builds
-        qt_import_plugins(plat INCLUDE Qt${QT_MAJOR}::QWindowsIntegrationPlugin Qt${QT_MAJOR}::QICOPlugin Qt${QT_MAJOR}::QWindowsVistaStylePlugin)
+        if(TARGET Qt${QT_MAJOR}::QModernWindowsStylePlugin)
+            # Qt 6.7 renamed the windowsvista style plugin
+            set(QT_WINDOWS_STYLE_PLUGIN Qt${QT_MAJOR}::QModernWindowsStylePlugin)
+        else()
+            set(QT_WINDOWS_STYLE_PLUGIN Qt${QT_MAJOR}::QWindowsVistaStylePlugin)
+        endif()
+        set(QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QICOPlugin)
+        if(TARGET Qt${QT_MAJOR}::QGifPlugin)
+            list(APPEND QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QGifPlugin)
+            target_compile_definitions(ui PRIVATE HAVE_QT_GIF_PLUGIN)
+        endif()
+        if(TARGET Qt${QT_MAJOR}::QJpegPlugin)
+            list(APPEND QT_IMAGE_PLUGINS Qt${QT_MAJOR}::QJpegPlugin)
+            target_compile_definitions(ui PRIVATE HAVE_QT_JPEG_PLUGIN)
+        endif()
+        qt_import_plugins(plat INCLUDE Qt${QT_MAJOR}::QWindowsIntegrationPlugin ${QT_IMAGE_PLUGINS} ${QT_WINDOWS_STYLE_PLUGIN})
+        if(AUTOMATION)
+            # Headless automation selects QT_QPA_PLATFORM=offscreen. Static
+            # Windows builds must import it explicitly, like the native QPA.
+            target_link_libraries(plat PRIVATE Qt${QT_MAJOR}::QOffscreenIntegrationPlugin)
+        endif()
     else()
         if(USE_QT6)
             install(CODE "
@@ -528,6 +621,7 @@ endif()
 # based on https://stackoverflow.com/questions/35612687/cmake-macos-x-bundle-with-bundleutiliies-for-qt-application
 macro(install_qt5_plugin _qt_plugin_name _runtime_plugins_var _prefix)
     get_target_property(_qt_plugin_path "${_qt_plugin_name}" LOCATION)
+    get_filename_component(_qt_plugin_path "${_qt_plugin_path}" REALPATH) #adds a check to resolve any dylib symlinks so that the plugin is correctly copied to the bundle
     if(EXISTS "${_qt_plugin_path}")
         get_filename_component(_qt_plugin_file "${_qt_plugin_path}" NAME)
         get_filename_component(_qt_plugin_type "${_qt_plugin_path}" PATH)
@@ -677,6 +771,12 @@ if (EMBED_QTBASE_TRANSLATIONS)
     # Get the Qt translations directory
     get_target_property(QT_QMAKE_EXECUTABLE Qt${QT_MAJOR}::qmake IMPORTED_LOCATION)
     execute_process(COMMAND ${QT_QMAKE_EXECUTABLE} -query QT_INSTALL_TRANSLATIONS OUTPUT_VARIABLE QT_TRANSLATIONS_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(QT_STATIC AND MINGW AND USE_QT6)
+        # Workaround for incorrect translations path of MSYS2's static Qt 6
+        string(REGEX REPLACE "-static/translations$" "-static/share/qt${QT_MAJOR}/translations" QT_TRANSLATIONS_DIR_REAL ${QT_TRANSLATIONS_DIR})
+        set(QT_TRANSLATIONS_DIR "${QT_TRANSLATIONS_DIR_REAL}")
+        unset(QT_TRANSLATIONS_DIR_REAL)
+    endif()
 endif()
 
 set(QM_FILES)
@@ -724,3 +824,24 @@ endforeach()
 
 configure_file(qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
 target_sources(ui PRIVATE ${QM_FILES} ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc)
+
+if(BUILD_TESTING)
+    add_executable(debugger_commands_tests
+        ../../tests/cpu/debugger_commands_test.cpp
+        qt_memoryviewer.cpp qt_memoryviewer.hpp
+    )
+    target_include_directories(debugger_commands_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(debugger_commands_tests PRIVATE Qt${QT_MAJOR}::Widgets GTest::gtest)
+    if(QT_STATIC)
+        if(USE_QT6)
+            qt_import_plugins(debugger_commands_tests INCLUDE Qt6::QOffscreenIntegrationPlugin)
+        else()
+            qt5_import_plugins(debugger_commands_tests INCLUDE Qt5::QOffscreenIntegrationPlugin)
+        endif()
+    endif()
+    add_test(NAME DebuggerCommands COMMAND debugger_commands_tests)
+endif()

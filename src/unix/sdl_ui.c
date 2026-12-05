@@ -4,6 +4,9 @@
 #include <SDL3/SDL.h>
 #endif
 
+#include <stdarg.h>
+#include <stdio.h>
+
 #include <86box/86box.h>
 #include <86box/plat.h>
 #include <86box/ui.h>
@@ -15,6 +18,13 @@ int
 ui_msgbox(int flags, char *message)
 {
     return ui_msgbox_header(flags, NULL, message);
+}
+
+void
+ui_progress_wait(UNUSED(const char *message), int total, int (*poll)(void *arg), void *arg)
+{
+    while (poll(arg) < total)
+        SDL_Delay(50);
 }
 
 int
@@ -75,28 +85,52 @@ ui_msgbox_header(int flags, char *header, char *message)
     return button;
 }
 
-void
-ui_sb_update_icon_state(int tag, int state)
+/* snprintf returns the length it would have written, even when truncated. */
+static void
+ui_msg_append(char *message, size_t size, size_t *len, const char *format, ...)
 {
-    osd_ui_sb_update_icon_state(tag, state);
+    va_list args;
+    int     written;
+
+    if (*len >= size - 1)
+        return;
+
+    va_start(args, format);
+    written = vsnprintf(message + *len, size - *len, format, args);
+    va_end(args);
+
+    if (written > 0)
+        *len = ((size_t) written < size - *len) ? *len + written : size - 1;
 }
 
-void
-ui_sb_update_icon(int tag, int active)
+int
+ui_confirm_unsupported_hardware(const ui_unsupported_hardware_t *items, int count, int machine_missing)
 {
-    osd_ui_sb_update_icon(tag, active);
-}
+    char   message[2048];
+    size_t len = 0;
 
-void
-ui_sb_update_icon_write(int tag, int active)
-{
-    osd_ui_sb_update_icon_write(tag, active);
-}
+    if (count <= 0)
+        return 1;
 
-void
-ui_sb_update_icon_wp(int tag, int state)
-{
-    osd_ui_sb_update_icon_wp(tag, state);
+    message[0] = '\0';
+    ui_msg_append(message, sizeof(message), &len, "%s\n\n", plat_get_string(STRING_UNSUPPORTED_TEXT));
+    /* Show six names in full; for larger lists show five and the remainder. */
+    const int listed = count <= 6 ? count : 5;
+    for (int i = 0; i < listed; i++) {
+        ui_msg_append(message, sizeof(message), &len, plat_get_string(items[i].kind), items[i].name);
+        ui_msg_append(message, sizeof(message), &len, "\n");
+    }
+    if (count > listed) {
+        ui_msg_append(message, sizeof(message), &len, plat_get_string(STRING_UNSUPPORTED_OTHERS), count - listed);
+        ui_msg_append(message, sizeof(message), &len, "\n");
+    }
+
+    const int explanation = !machine_missing ? STRING_UNSUPPORTED_REMOVE :
+                            count > 1 ? STRING_UNSUPPORTED_REPLACE_REMOVE : STRING_UNSUPPORTED_REPLACE;
+    ui_msg_append(message, sizeof(message), &len, "\n%s\n\n%s", plat_get_string(explanation),
+                  plat_get_string(STRING_UNSUPPORTED_CONTINUE));
+
+    return ui_msgbox_header(MBX_WARNING | MBX_QUESTION_YN, plat_get_string(STRING_UNSUPPORTED_TITLE), message) == 1;
 }
 
 void

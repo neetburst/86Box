@@ -18,6 +18,7 @@
  *          Copyright 2016-2020 Miran Grca.
  *          Copyright 2024-2026 Jasmine Iwanek.
  *          Copyright      2026 win2kgamer
+ *          Copyright 2026 Xeon3D.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -165,6 +166,8 @@ static const uint8_t ess_4bit_xlat[] = {
 
 static double ess_att_6bits[64];
 
+static double ess_input_gain_vols_4bits[16];
+
 /*
  * ES1938S Solo-1 playback-mixer curves (datasheet Table 22).
  *
@@ -260,8 +263,10 @@ recalc_ess_dac2_filter(const int playback_freq)
 {
     /* Cutoff frequency = playback / 2 */
     int          n;
-    // const double fC = ((double) playback_freq) / (double) FREQ_96000;
-    const double fC = ((double) playback_freq) / (double) (sound_sample_rate << 1);
+    /* The host rate follows the playback rate, so there is nothing above the cutoff to remove. */
+    const double fC = 0.5;
+
+    (void) playback_freq;
 
     for (n = 0; n < SB16_NCoef; n++) {
         /* Blackman window */
@@ -286,9 +291,24 @@ recalc_ess_dac2_filter(const int playback_freq)
 }
 
 /* SB 1, 1.5, MCV, and 2 do not have a mixer, so signal is hardwired. */
+/* The bass/treble filters are designed for the rate the source runs at. */
+static void
+sb_set_filter_rate(const sb_t *sb)
+{
+    const double rate = (double) sound_source_get_rate(sb->src_snd);
+
+    for (int c = 0; c < FILTER_USERS; c++)
+        filters_set_rate(c, rate);
+
+    /* The wavetable (user 4) runs on its own stream, at its own rate. */
+    if (sb->src_wt != NULL)
+        filters_set_rate(4, (double) sound_source_get_rate(sb->src_wt));
+}
+
 static void
 sb_get_buffer_sb2(int32_t *buffer, uint16_t len, void *priv)
 {
+    sb_set_filter_rate((sb_t *) priv);
     sb_t                    *sb    = (sb_t *) priv;
     const sb_ct1335_mixer_t *mixer = &sb->mixer_sb2;
     double                   out_mono;
@@ -411,6 +431,7 @@ sb2_filter_cd_audio(UNUSED(int channel), double *buffer, void *priv)
 void
 sb_get_buffer_sbpro(int32_t *buffer, const uint16_t len, void *priv)
 {
+    sb_set_filter_rate((sb_t *) priv);
     sb_t                    *sb    = (sb_t *) priv;
     const sb_ct1345_mixer_t *mixer = &sb->mixer_sbpro;
 
@@ -523,6 +544,7 @@ sbpro_filter_cd_audio(int channel, double *buffer, void *priv)
 static void
 sb_get_buffer_sb16_awe32(int32_t *buffer, uint16_t len, void *priv)
 {
+    sb_set_filter_rate((sb_t *) priv);
     sb_t                    *sb    = (sb_t *) priv;
     const sb_ct1745_mixer_t *mixer = &sb->mixer_sb16;
     double                   bass_treble;
@@ -628,15 +650,458 @@ sb_record_aa_step(sb_dsp_t *dsp, int ch, double x)
     return y;
 }
 
+static void
+ess_put_buffer_esx488(int16_t *buffer, int len, void *priv)
+{
+    sb_t                    *ess   = (sb_t *) priv;
+
+    /* divisor is rate capture device opened at*/
+    const int cap_rate = sound_backend_input_get_rate();
+    const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
+    const int rate     = ess->dsp.sb_freq;
+
+    int c;
+    int gain;
+    int interp;
+    int filt;
+
+    /* sb_freq is 0 until the guest programs a rate  */
+    if (rate <= 0)
+        return;
+
+    if ((denom != ess->dsp.record_denom_mic) || (rate != ess->dsp.record_rate_mic)) {
+        ess->dsp.record_denom_mic      = denom;
+        ess->dsp.record_rate_mic       = rate;
+        ess->dsp.record_phase_mic      = 0;
+        ess->dsp.record_prev_l_mic     = 0;
+        ess->dsp.record_prev_r_mic     = 0;
+        ess->dsp.record_prev_valid_mic = 0;
+
+        ess->dsp.record_aa_z1_mic[0] = 0.0;
+        ess->dsp.record_aa_z1_mic[1] = 0.0;
+        ess->dsp.record_aa_z2_mic[0] = 0.0;
+        ess->dsp.record_aa_z2_mic[1] = 0.0;
+        ess->dsp.record_aa_active_mic = 0;
+
+#if SB_RECORD_ANTIALIAS
+        /* only when decimating */
+        if (rate < denom) {
+            sb_record_aa_design(&ess->dsp, rate, denom);
+            ess->dsp.record_aa_active_mic = 1;
+        }
+#endif
+    }
+
+    interp = (rate != denom);
+    filt   = ess->dsp.record_aa_active_mic;
+
+    gain = ess->dsp.ess_input_gain;
+
+    for (c = 0; c < len * 2; c += 2) {
+        const int32_t cap_l = (int32_t) buffer[c];
+        const int32_t cap_r = (int32_t) buffer[c + 1];
+
+        /* mic is the mono sum of line-in. truncating division for dc symmetry */
+        const int32_t mic = (cap_l + cap_r) / 2;
+
+        int32_t mix_l = mic;
+        int32_t mix_r = mic;
+        int32_t in_l;
+        int32_t in_r;
+
+        /* run on every input frame*/
+        if (filt) {
+            mix_l = (int32_t) lrint(sb_record_aa_step(&ess->dsp, 0, (double) mix_l));
+            mix_r = (int32_t) lrint(sb_record_aa_step(&ess->dsp, 1, (double) mix_r));
+        }
+
+        in_l = SB_RECORD_CLAMP(mix_l * ess_input_gain_vols_4bits[gain]);
+        in_r = SB_RECORD_CLAMP(mix_r * ess_input_gain_vols_4bits[gain]);
+
+        /* start new device change with first frame in interpolartor queue */
+        if (!ess->dsp.record_prev_valid_mic) {
+            ess->dsp.record_prev_l_mic     = in_l;
+            ess->dsp.record_prev_r_mic     = in_r;
+            ess->dsp.record_prev_valid_mic = 1;
+        }
+
+        /* phase ticks this forward, while-loop for new samples so they arent dropped */
+        ess->dsp.record_phase_mic += rate;
+        while (ess->dsp.record_phase_mic >= denom) {
+            int32_t out_l;
+            int32_t out_r;
+
+            ess->dsp.record_phase_mic -= denom; /* denom tracks input frame vs emitted frame , (rate - phase) / rate */
+
+            if (interp) {
+
+                const int32_t num = rate - ess->dsp.record_phase_mic;
+
+                out_l = ess->dsp.record_prev_l_mic
+                        + (int32_t) ((((int64_t) (in_l - ess->dsp.record_prev_l_mic)) * num) / rate);
+                out_r = ess->dsp.record_prev_r_mic
+                        + (int32_t) ((((int64_t) (in_r - ess->dsp.record_prev_r_mic)) * num) / rate);
+            } else {
+                out_l = in_l;
+                out_r = in_r;
+            }
+
+            ess->dsp.record_buffer[ess->dsp.record_pos_write_mic]                = (int16_t) out_l;
+            ess->dsp.record_buffer[(ess->dsp.record_pos_write_mic + 1) & 0xffff] = (int16_t) out_r;
+            ess->dsp.record_pos_write_mic = (ess->dsp.record_pos_write_mic + 2) & 0xffff;
+        }
+
+        ess->dsp.record_prev_l_mic = in_l;
+        ess->dsp.record_prev_r_mic = in_r;
+    }
+}
+
+void
+ess_put_buffer(int16_t *host, int16_t *line, int len, void *priv)
+{
+    sb_t                    *ess   = (sb_t *) priv;
+    const ess_mixer_t       *mixer = &ess->mixer_ess;
+
+    /* divisor is rate capture device opened at*/
+    const int cap_rate = sound_backend_input_get_rate();
+    const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
+    const int rate     = ess->dsp.sb_freq;
+
+    int c;
+    int gain_l;
+    int gain_r;
+    int sel_mic, sel_line;
+    int interp;
+    int filt;
+
+    /* sb_freq is 0 until the guest programs a rate  */
+    if (rate <= 0)
+        return;
+
+    if ((denom != ess->dsp.record_denom_mic) || (rate != ess->dsp.record_rate_mic)) {
+        ess->dsp.record_denom_mic      = denom;
+        ess->dsp.record_rate_mic       = rate;
+        ess->dsp.record_phase_mic      = 0;
+        ess->dsp.record_prev_l_mic     = 0;
+        ess->dsp.record_prev_r_mic     = 0;
+        ess->dsp.record_prev_valid_mic = 0;
+
+        ess->dsp.record_aa_z1_mic[0] = 0.0;
+        ess->dsp.record_aa_z1_mic[1] = 0.0;
+        ess->dsp.record_aa_z2_mic[0] = 0.0;
+        ess->dsp.record_aa_z2_mic[1] = 0.0;
+        ess->dsp.record_aa_active_mic = 0;
+
+#if SB_RECORD_ANTIALIAS
+        /* only when decimating */
+        if (rate < denom) {
+            sb_record_aa_design(&ess->dsp, rate, denom);
+            ess->dsp.record_aa_active_mic = 1;
+        }
+#endif
+    }
+
+    interp = (rate != denom);
+    filt   = ess->dsp.record_aa_active_mic;
+
+    gain_l = ess->dsp.ess_input_gain_l;
+    gain_r = ess->dsp.ess_input_gain_r;
+
+    sel_mic     = (mixer->input_selector == INPUT_MIC) != 0;
+    sel_line    = ((mixer->input_selector & INPUT_LINE_L) != 0) || ((mixer->input_selector & INPUT_MIXER_L) != 0);
+
+    for (c = 0; c < len * 2; c += 2) {
+        const int32_t cap_l = (int32_t) line[c];
+        const int32_t cap_r = (int32_t) line[c + 1];
+
+        /* mic is the host's input, mixed to mono. truncating division for dc symmetry */
+        const int32_t mic = ((int32_t) host[c] + (int32_t) host[c + 1]) / 2;
+
+        int32_t mix_l = (mic * sel_mic) + (cap_l * sel_line);
+        int32_t mix_r = (mic * sel_mic) + (cap_r * sel_line);
+        int32_t in_l;
+        int32_t in_r;
+
+        /* run on every input frame*/
+        if (filt) {
+            mix_l = (int32_t) lrint(sb_record_aa_step(&ess->dsp, 0, (double) mix_l));
+            mix_r = (int32_t) lrint(sb_record_aa_step(&ess->dsp, 1, (double) mix_r));
+        }
+
+        in_l = SB_RECORD_CLAMP(mix_l * ess_input_gain_vols_4bits[gain_l]);
+        in_r = SB_RECORD_CLAMP(mix_r * ess_input_gain_vols_4bits[gain_r]);
+
+        /* start new device change with first frame in interpolartor queue */
+        if (!ess->dsp.record_prev_valid_mic) {
+            ess->dsp.record_prev_l_mic     = in_l;
+            ess->dsp.record_prev_r_mic     = in_r;
+            ess->dsp.record_prev_valid_mic = 1;
+        }
+
+        /* phase ticks this forward, while-loop for new samples so they arent dropped */
+        ess->dsp.record_phase_mic += rate;
+        while (ess->dsp.record_phase_mic >= denom) {
+            int32_t out_l;
+            int32_t out_r;
+
+            ess->dsp.record_phase_mic -= denom; /* denom tracks input frame vs emitted frame , (rate - phase) / rate */
+
+            if (interp) {
+
+                const int32_t num = rate - ess->dsp.record_phase_mic;
+
+                out_l = ess->dsp.record_prev_l_mic
+                        + (int32_t) ((((int64_t) (in_l - ess->dsp.record_prev_l_mic)) * num) / rate);
+                out_r = ess->dsp.record_prev_r_mic
+                        + (int32_t) ((((int64_t) (in_r - ess->dsp.record_prev_r_mic)) * num) / rate);
+            } else {
+                out_l = in_l;
+                out_r = in_r;
+            }
+
+            ess->dsp.record_buffer[ess->dsp.record_pos_write_mic]                = (int16_t) out_l;
+            ess->dsp.record_buffer[(ess->dsp.record_pos_write_mic + 1) & 0xffff] = (int16_t) out_r;
+
+            ess->dsp.record_pos_write_mic = (ess->dsp.record_pos_write_mic + 2) & 0xffff;
+        }
+
+        ess->dsp.record_prev_l_mic = in_l;
+        ess->dsp.record_prev_r_mic = in_r;
+    }
+}
 
 static void
-sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
+sb_put_buffer_sb(int16_t *buffer, int len, void *priv)
+{
+    sb_t                    *sb    = (sb_t *) priv;
+
+    /* divisor is rate capture device opened at*/
+    const int cap_rate = sound_backend_input_get_rate();
+    const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
+    const int rate     = sb->dsp.sb_freq;
+
+    int c;
+    int interp;
+    int filt;
+
+    /* sb_freq is 0 until the guest programs a rate  */
+    if (rate <= 0)
+        return;
+
+    if ((denom != sb->dsp.record_denom_mic) || (rate != sb->dsp.record_rate_mic)) {
+        sb->dsp.record_denom_mic      = denom;
+        sb->dsp.record_rate_mic       = rate;
+        sb->dsp.record_phase_mic      = 0;
+        sb->dsp.record_prev_l_mic     = 0;
+        sb->dsp.record_prev_r_mic     = 0;
+        sb->dsp.record_prev_valid_mic = 0;
+
+        sb->dsp.record_aa_z1_mic[0] = 0.0;
+        sb->dsp.record_aa_z1_mic[1] = 0.0;
+        sb->dsp.record_aa_z2_mic[0] = 0.0;
+        sb->dsp.record_aa_z2_mic[1] = 0.0;
+        sb->dsp.record_aa_active_mic = 0;
+
+#if SB_RECORD_ANTIALIAS
+        /* only when decimating */
+        if (rate < denom) {
+            sb_record_aa_design(&sb->dsp, rate, denom);
+            sb->dsp.record_aa_active_mic = 1;
+        }
+#endif
+    }
+
+    interp = (rate != denom);
+    filt   = sb->dsp.record_aa_active_mic;
+
+    for (c = 0; c < len * 2; c += 2) {
+        const int32_t cap_l = (int32_t) buffer[c];
+        const int32_t cap_r = (int32_t) buffer[c + 1];
+
+        /* mic is the mono sum of line-in. truncating division for dc symmetry */
+        const int32_t mic = (cap_l + cap_r) / 2;
+
+        int32_t mix_l = mic;
+        int32_t mix_r = mic;
+        int32_t in_l;
+        int32_t in_r;
+
+        /* run on every input frame*/
+        if (filt) {
+            mix_l = (int32_t) lrint(sb_record_aa_step(&sb->dsp, 0, (double) mix_l));
+            mix_r = (int32_t) lrint(sb_record_aa_step(&sb->dsp, 1, (double) mix_r));
+        }
+
+        in_l = SB_RECORD_CLAMP(mix_l * 2);
+        in_r = SB_RECORD_CLAMP(mix_r * 2);
+
+        /* start new device change with first frame in interpolartor queue */
+        if (!sb->dsp.record_prev_valid_mic) {
+            sb->dsp.record_prev_l_mic     = in_l;
+            sb->dsp.record_prev_r_mic     = in_r;
+            sb->dsp.record_prev_valid_mic = 1;
+        }
+
+        /* phase ticks this forward, while-loop for new samples so they arent dropped */
+        sb->dsp.record_phase_mic += rate;
+        while (sb->dsp.record_phase_mic >= denom) {
+            int32_t out_l;
+            int32_t out_r;
+
+            sb->dsp.record_phase_mic -= denom; /* denom tracks input frame vs emitted frame , (rate - phase) / rate */
+
+            if (interp) {
+
+                const int32_t num = rate - sb->dsp.record_phase_mic;
+
+                out_l = sb->dsp.record_prev_l_mic
+                        + (int32_t) ((((int64_t) (in_l - sb->dsp.record_prev_l_mic)) * num) / rate);
+                out_r = sb->dsp.record_prev_r_mic
+                        + (int32_t) ((((int64_t) (in_r - sb->dsp.record_prev_r_mic)) * num) / rate);
+            } else {
+                out_l = in_l;
+                out_r = in_r;
+            }
+
+            sb->dsp.record_buffer[sb->dsp.record_pos_write_mic]                = (int16_t) out_l;
+            sb->dsp.record_buffer[(sb->dsp.record_pos_write_mic + 1) & 0xffff] = (int16_t) out_r;
+            sb->dsp.record_pos_write_mic = (sb->dsp.record_pos_write_mic + 2) & 0xffff;
+        }
+
+        sb->dsp.record_prev_l_mic = in_l;
+        sb->dsp.record_prev_r_mic = in_r;
+    }
+}
+
+void
+sb_put_buffer_sbpro(int16_t *host, int16_t *line, int len, void *priv)
+{
+    sb_t                    *sb    = (sb_t *) priv;
+    const sb_ct1345_mixer_t *mixer = &sb->mixer_sbpro;
+
+    /* divisor is rate capture device opened at*/
+    const int cap_rate = sound_backend_input_get_rate();
+    const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
+    const int rate     = sb->dsp.sb_freq;
+
+    int c;
+    int sel_mic, sel_line;
+    int interp;
+    int filt;
+
+    /* sb_freq is 0 until the guest programs a rate  */
+    if (rate <= 0)
+        return;
+
+    if ((denom != sb->dsp.record_denom_mic) || (rate != sb->dsp.record_rate_mic)) {
+        sb->dsp.record_denom_mic      = denom;
+        sb->dsp.record_rate_mic       = rate;
+        sb->dsp.record_phase_mic      = 0;
+        sb->dsp.record_prev_l_mic     = 0;
+        sb->dsp.record_prev_r_mic     = 0;
+        sb->dsp.record_prev_valid_mic = 0;
+
+        sb->dsp.record_aa_z1_mic[0] = 0.0;
+        sb->dsp.record_aa_z1_mic[1] = 0.0;
+        sb->dsp.record_aa_z2_mic[0] = 0.0;
+        sb->dsp.record_aa_z2_mic[1] = 0.0;
+        sb->dsp.record_aa_active_mic = 0;
+
+#if SB_RECORD_ANTIALIAS
+        /* only when decimating */
+        if (rate < denom) {
+            sb_record_aa_design(&sb->dsp, rate, denom);
+            sb->dsp.record_aa_active_mic = 1;
+        }
+#endif
+    }
+
+    interp = (rate != denom);
+    filt   = sb->dsp.record_aa_active_mic;
+
+    sel_mic   = (mixer->input_selector == INPUT_MIC) != 0;
+    sel_line  = (mixer->input_selector & INPUT_LINE_L) != 0;
+
+    for (c = 0; c < len * 2; c += 2) {
+        const int32_t cap_l = (int32_t) line[c];
+        const int32_t cap_r = (int32_t) line[c + 1];
+
+        /* mic is the host's input, mixed to mono. truncating division for dc symmetry */
+        const int32_t mic = ((int32_t) host[c] + (int32_t) host[c + 1]) / 2;
+
+        int32_t mix_l = (mic * sel_mic) + (cap_l * sel_line);
+        int32_t mix_r = (mic * sel_mic) + (cap_r * sel_line);
+        int32_t in_l;
+        int32_t in_r;
+
+        /* run on every input frame*/
+        if (filt) {
+            mix_l = (int32_t) lrint(sb_record_aa_step(&sb->dsp, 0, (double) mix_l));
+            mix_r = (int32_t) lrint(sb_record_aa_step(&sb->dsp, 1, (double) mix_r));
+        }
+
+        in_l = SB_RECORD_CLAMP(mix_l * 2);
+        in_r = SB_RECORD_CLAMP(mix_r * 2);
+
+        /* start new device change with first frame in interpolartor queue */
+        if (!sb->dsp.record_prev_valid_mic) {
+            sb->dsp.record_prev_l_mic     = in_l;
+            sb->dsp.record_prev_r_mic     = in_r;
+            sb->dsp.record_prev_valid_mic = 1;
+        }
+
+        /* phase ticks this forward, while-loop for new samples so they arent dropped */
+        sb->dsp.record_phase_mic += rate;
+        while (sb->dsp.record_phase_mic >= denom) {
+            int32_t out_l;
+            int32_t out_r;
+
+            sb->dsp.record_phase_mic -= denom; /* denom tracks input frame vs emitted frame , (rate - phase) / rate */
+
+            if (interp) {
+
+                const int32_t num = rate - sb->dsp.record_phase_mic;
+
+                out_l = sb->dsp.record_prev_l_mic
+                        + (int32_t) ((((int64_t) (in_l - sb->dsp.record_prev_l_mic)) * num) / rate);
+                out_r = sb->dsp.record_prev_r_mic
+                        + (int32_t) ((((int64_t) (in_r - sb->dsp.record_prev_r_mic)) * num) / rate);
+            } else {
+                out_l = in_l;
+                out_r = in_r;
+            }
+
+            if (sb->dsp.stereoi) {
+                if (!sb->dsp.sbleftrighti) {
+                    sb->dsp.record_buffer[sb->dsp.record_pos_write_mic]                = (int16_t) out_l;
+                    sb->dsp.record_buffer[(sb->dsp.record_pos_write_mic + 1) & 0xffff] = (int16_t) out_r;
+                    sb->dsp.record_pos_write_mic = (sb->dsp.record_pos_write_mic + 2) & 0xffff;
+                } else {
+                    sb->dsp.record_buffer[sb->dsp.record_pos_write_mic]                = (int16_t) out_r;
+                    sb->dsp.record_buffer[(sb->dsp.record_pos_write_mic + 1) & 0xffff] = (int16_t) out_l;
+                    sb->dsp.record_pos_write_mic = (sb->dsp.record_pos_write_mic + 2) & 0xffff;
+                }
+                sb->dsp.sbleftrighti = !sb->dsp.sbleftrighti;
+            } else {
+                sb->dsp.record_buffer[sb->dsp.record_pos_write_mic]                = (int16_t) out_l;
+                sb->dsp.record_buffer[(sb->dsp.record_pos_write_mic + 1) & 0xffff] = (int16_t) out_r;
+                sb->dsp.record_pos_write_mic = (sb->dsp.record_pos_write_mic + 2) & 0xffff;
+            }
+        }
+
+        sb->dsp.record_prev_l_mic = in_l;
+        sb->dsp.record_prev_r_mic = in_r;
+    }
+}
+
+static void
+sb_put_buffer_sb16_awe32(int16_t *host, int16_t *line, int len, void *priv)
 {
     sb_t                    *sb    = (sb_t *) priv;
     const sb_ct1745_mixer_t *mixer = &sb->mixer_sb16;
 
     /* divisor is rate capture device opened at*/
-    const int cap_rate = al_capture_get_rate();
+    const int cap_rate = sound_backend_input_get_rate();
     const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
     const int rate     = sb->dsp.sb_freq;
 
@@ -690,11 +1155,11 @@ sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
     sel_r_liner = (mixer->input_selector_right & INPUT_LINE_R) != 0;
 
     for (c = 0; c < len * 2; c += 2) {
-        const int32_t cap_l = (int32_t) buffer[c];
-        const int32_t cap_r = (int32_t) buffer[c + 1];
+        const int32_t cap_l = (int32_t) line[c];
+        const int32_t cap_r = (int32_t) line[c + 1];
 
-        /* mic is the mono sum of line-in. truncating division for dc symmetry */
-        const int32_t mic = (cap_l + cap_r) / 2;
+        /* mic is the host's input, mixed to mono. truncating division for dc symmetry */
+        const int32_t mic = ((int32_t) host[c] + (int32_t) host[c + 1]) / 2;
 
         int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel) + (cap_r * sel_l_liner);
         int32_t mix_r = (mic * sel_r_mic) + (cap_l * sel_r_linel) + (cap_r * sel_r_liner);
@@ -1047,6 +1512,7 @@ void ess_dac2_update(void *priv);
 void
 sb_get_buffer_ess488(int32_t *buffer, uint16_t len, void *priv)
 {
+    sb_set_filter_rate((sb_t *) priv);
     sb_t              *ess   = (sb_t *) priv;
 
     sb_dsp_update(&ess->dsp);
@@ -1092,6 +1558,7 @@ sb_get_music_buffer_ess488(int32_t *buffer, uint16_t len, void *priv)
 void
 sb_get_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
 {
+    sb_set_filter_rate((sb_t *) priv);
     sb_t              *ess   = (sb_t *) priv;
     const ess_mixer_t *mixer = &ess->mixer_ess;
 
@@ -1127,6 +1594,7 @@ sb_get_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
 void
 sb_get_buffer_ess_dac2(int32_t *buffer, uint16_t len, void *priv)
 {
+    sb_set_filter_rate((sb_t *) priv);
     sb_t              *ess   = (sb_t *) priv;
     const ess_mixer_t *mixer = &ess->mixer_ess;
 
@@ -1443,8 +1911,18 @@ sb_ct1345_mixer_write(uint16_t addr, uint8_t val, void *priv)
 
         mixer->mic = sb_att_7dbstep_2bits[(mixer->regs[0x0a] >> 1) & 0x3] / 32768.0;
 
-        mixer->output_filter  = !(mixer->regs[0xe] & 0x20);
-        mixer->input_filter   = !(mixer->regs[0xc] & 0x20);
+        switch (sb->mixer_quirks) {
+            case QUIRK_NOFILTER:
+                mixer->output_filter = mixer->input_filter = 0;
+                break;
+            case QUIRK_FILTERND:
+                mixer->output_filter = mixer->input_filter = 1;
+                break;
+            default:
+                mixer->output_filter  = !(mixer->regs[0xe] & 0x20);
+                mixer->input_filter   = !(mixer->regs[0xc] & 0x20);
+                break;
+        }
         mixer->in_filter_freq = ((mixer->regs[0xc] & 0x8) == 0) ? 3200 : 8800;
         mixer->stereo         = mixer->regs[0xe] & 2;
         if (mixer->index == 0xe)
@@ -2189,6 +2667,8 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
                         mixer->input_selector = INPUT_CD_L | INPUT_CD_R;
                     } else if ((mixer->regs[0x1C] & 0x02) == 0) {
                         mixer->input_selector = INPUT_MIC;
+                    } else if ((mixer->regs[0x1C] & 0x07) == 0x04) {
+                        mixer->input_selector = INPUT_MIC;
                     }
                     break;
 
@@ -2591,6 +3071,12 @@ ess_solo1_mixer_recalc(sb_t *ess)
                                        (mixer->regs[0x38] >> 4) & 0x0f);
     mixer->cd_r = ess_solo1_4bit_gain(ess_solo1_aux_db,
                                        mixer->regs[0x38] & 0x0f);
+
+    /* Line volume 3Eh: AuxA's steps, 0 mutes (as it is at reset). */
+    mixer->line_l = ess_solo1_4bit_gain(ess_solo1_aux_db,
+                                         (mixer->regs[0x3e] >> 4) & 0x0f);
+    mixer->line_r = ess_solo1_4bit_gain(ess_solo1_aux_db,
+                                         mixer->regs[0x3e] & 0x0f);
 
     mixer->dac2_l = ess_solo1_4bit_gain(ess_solo1_audio2_db,
                                          (mixer->regs[0x7c] >> 4) & 0x0f);
@@ -4223,7 +4709,8 @@ ess_186x_pnp_config_changed(const uint8_t ld, isapnp_device_config_t *config, vo
             gameport_remap(ess->gameport, (config->activate && (config->io[0].base != ISAPNP_IO_DISABLED)) ? config->io[0].base : 0);
             break;
         case 3: /* IDE */
-            ide_pnp_config_changed_1addr(0, config, (void *) 3);
+            if (ess->has_ide)
+                ide_pnp_config_changed_1addr(0, config, (void *) 3);
             break;
         default:
             break;
@@ -4563,7 +5050,9 @@ ess_dac2_update(void *priv)
 {
     sb_t *ess = (sb_t *) priv;
 
-    for (; ess->ess_dac2_pos < sound_pos_global; ess->ess_dac2_pos++) {
+    const int clk = (ess->dac2_clock != NULL) ? *ess->dac2_clock : sound_pos_global;
+
+    for (; ess->ess_dac2_pos < clk; ess->ess_dac2_pos++) {
         ess->ess_dac2_buffer[ess->ess_dac2_pos * 2]     = *(int16_t *) &ess->ess_dac2_datl;
         ess->ess_dac2_buffer[ess->ess_dac2_pos * 2 + 1] = *(int16_t *) &ess->ess_dac2_datr;
     }
@@ -4577,6 +5066,13 @@ ess_dac2_poll(void *priv)
     int32_t temp;
 
     timer_advance_u64(&ess->ess_dac2_timer, (uint64_t) ess->ess_dac2_latcho);
+
+    /* Let the host source run at the rate the guest programmed. */
+    if (ess->ess_dac2_enable && (ess->ess_dac2_latcho != ess->dac2_rate_latch) && (ess->ess_dac2_latcho > 0.0)) {
+        ess->dac2_rate_latch = ess->ess_dac2_latcho;
+        sound_source_set_rate(ess->src_dac2, (1000000.0 * (double) TIMER_USEC) / ess->ess_dac2_latcho);
+    }
+
     if (ess->ess_dac2_enable && !ess->ess_dac2_suspend) {
         uint8_t format = ess->ess_dac2_signed ? 0x01 : 0;
         format |= ess->ess_dac2_stereo ? 0x02 : 0;
@@ -4732,9 +5228,11 @@ es186x_pnp_write(uint16_t port, uint8_t val, void *priv)
                 case 1:
                     ess->es186x_confaddr = (val << 8) | ess->es186x_confaddr;
                     sb_log("ES186x PnP bypass, new control addr = %04X\n", ess->es186x_confaddr);
-                    ess->es186x_bypass_conf->activate = 1;
-                    ess->es186x_bypass_conf->io[0].base = ess->es186x_confaddr;
-                    ess_186x_pnp_config_changed(0, ess->es186x_bypass_conf, ess);
+                    /* The bypass key sets the configuration device's address register and
+                       activate bit, so later PnP accesses to logical device 0 see them. */
+                    isapnp_write_reg(ess->pnp_card, 0, 0x60, ess->es186x_confaddr >> 8);
+                    isapnp_write_reg(ess->pnp_card, 0, 0x61, ess->es186x_confaddr & 0xff);
+                    isapnp_write_reg(ess->pnp_card, 0, 0x30, 1);
                     ess->es186x_bypass_state = 0;
                     ess->es186x_bypass = 0;
                     break;
@@ -4749,6 +5247,120 @@ es186x_pnp_write(uint16_t port, uint8_t val, void *priv)
             }
         }
     }
+}
+
+void
+ess_calc_input_gains(void)
+{
+    int c = 0;
+    double  attenuation;
+    for (c = 0; c < 16; c++) {
+        attenuation = -6.0;
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+    }
+}
+
+/* Each card owns its sources: one per stream class, each with its own clock
+   that the DSP, the CMS, the FM chips and the wavetable follow. */
+/* Line In into the output mix, as CD audio goes: the line volume (which on
+   the CT1745 includes its output switches), then the master volume. */
+void
+sb_line_gain_sbpro(void *priv, double *l, double *r)
+{
+    const sb_t              *sb    = (const sb_t *) priv;
+    const sb_ct1345_mixer_t *mixer = &sb->mixer_sbpro;
+    const double             gain  = IS_MV1216(&sb->dsp) ? sb->mvd_1216_output_gain : 1.0;
+
+    *l = ((mixer->line_l * mixer->master_l) / 3.0) * gain;
+    *r = ((mixer->line_r * mixer->master_r) / 3.0) * gain;
+}
+
+static void
+sb_line_gain_sb16_awe32(void *priv, double *l, double *r)
+{
+    const sb_t              *sb    = (const sb_t *) priv;
+    const sb_ct1745_mixer_t *mixer = &sb->mixer_sb16;
+
+    *l = ((mixer->line_l * mixer->master_l) / 3.0) * mixer->output_gain_L;
+    *r = ((mixer->line_r * mixer->master_r) / 3.0) * mixer->output_gain_R;
+}
+
+static void
+sb_line_gain_ess(void *priv, double *l, double *r)
+{
+    const sb_t        *ess   = (const sb_t *) priv;
+    const ess_mixer_t *mixer = &ess->mixer_ess;
+
+    *l = (mixer->line_l * mixer->master_l) / 3.0;
+    *r = (mixer->line_r * mixer->master_r) / 3.0;
+}
+
+static void
+sb_add_snd_source(sb_t *sb, void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv))
+{
+    sb->src_snd   = sound_source_add_stream(I_NORMAL, get_buffer, sb);
+    sound_source_set_label(sb->src_snd, "Sound Blaster");
+    sb->dsp.clock = sound_source_get_pos_ptr(sb->src_snd);
+
+    /* The mixers with a Line In volume play it, on a stream of their own:
+       the DSP's runs at the DSP's rate. */
+    if (get_buffer == sb_get_buffer_sbpro)
+        sb->line_mon = sound_line_monitor_add(sb_line_gain_sbpro, sb);
+    else if (get_buffer == sb_get_buffer_sb16_awe32)
+        sb->line_mon = sound_line_monitor_add(sb_line_gain_sb16_awe32, sb);
+    else if ((get_buffer == sb_get_buffer_ess) && (sb->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES688))
+        sb->line_mon = sound_line_monitor_add(sb_line_gain_ess, sb);
+}
+
+/* The secondary DAC runs on a source of its own, with its own clock, so it
+   must not take the place of the DSP's. */
+static void
+sb_add_dac2_source(sb_t *sb)
+{
+    sb->src_dac2   = sound_source_add_stream(I_NORMAL, sb_get_buffer_ess_dac2, sb);
+    sound_source_set_label(sb->src_dac2, "DAC2");
+    sb->dac2_clock = sound_source_get_pos_ptr(sb->src_dac2);
+}
+
+static void
+sb_add_cms_source(sb_t *sb, void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv))
+{
+    sb->src_cms   = sound_source_add_stream(I_NORMAL, get_buffer, sb);
+    sound_source_set_label(sb->src_cms, "CMS");
+    sb->cms.clock = sound_source_get_pos_ptr(sb->src_cms);
+}
+
+static void
+sb_add_music_source(sb_t *sb, void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv))
+{
+    const int *clock = NULL;
+
+    sb->src_music = sound_source_add_stream(I_MUSIC, get_buffer, sb);
+    clock         = sound_source_get_pos_ptr(sb->src_music);
+
+    if (sb->opl.set_clock != NULL)
+        sb->opl.set_clock(sb->opl.priv, clock);
+    if (sb->has_dualopl2 && (sb->opl2.set_clock != NULL))
+        sb->opl2.set_clock(sb->opl2.priv, clock);
+}
+
+static void
+sb_add_wt_source(sb_t *sb, void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv))
+{
+    sb->src_wt     = sound_source_add_stream(I_WT, get_buffer, sb);
+    sb->emu8k.clock = sound_source_get_pos_ptr(sb->src_wt);
+    filters_set_rate(4, (double) sound_source_get_rate(sb->src_wt));
 }
 
 void *
@@ -4850,10 +5462,12 @@ sb_init(UNUSED(const device_t *info))
     } else
         sb->mixer_enabled = 0;
 
-    sound_add_handler(sb_get_buffer_sb2, sb);
-    sound_add_handler(sb_get_cms_buffer_sb2, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb2);
+    sb_add_cms_source(sb, sb_get_cms_buffer_sb2);
+    sound_in_add_handler(sb_put_buffer_sb, sb);
+    sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sb2, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sb2);
     sound_set_cd_audio_filter(sb2_filter_cd_audio, sb);
 
     if (device_get_config_int("receive_input"))
@@ -4906,9 +5520,11 @@ thunderboard_init(UNUSED(const device_t *info))
 
     sb->cms_enabled   = 0;
     sb->mixer_enabled = 0;
-    sound_add_handler(sb_get_buffer_sb2, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb2);
+    sound_in_add_handler(sb_put_buffer_sb, sb);
+    sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sb2, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sb2);
     sound_set_cd_audio_filter(sb2_filter_cd_audio, sb);
 
     return sb;
@@ -4933,9 +5549,11 @@ sb_mcv_init(UNUSED(const device_t *info))
     sb_dsp_setdma8(&sb->dsp, device_get_config_int("dma"));
 
     sb->mixer_enabled = 0;
-    sound_add_handler(sb_get_buffer_sb2, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb2);
+    sound_in_add_handler(sb_put_buffer_sb, sb);
+    sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sb2, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sb2);
     sound_set_cd_audio_filter(sb2_filter_cd_audio, sb);
 
     /* I/O handlers activated in sb_mcv_write */
@@ -5027,9 +5645,11 @@ sb_pro_v1_init(UNUSED(const device_t *info))
                   sb_ct1345_mixer_read, NULL, NULL,
                   sb_ct1345_mixer_write, NULL, NULL,
                   sb);
-    sound_add_handler(sb_get_buffer_sbpro, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sbpro);
+    sound_in_add_split_handler(sb_put_buffer_sbpro, sb);
+    sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sbpro, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sbpro);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, sb);
 
     if (device_get_config_int("receive_input"))
@@ -5087,9 +5707,11 @@ sb_pro_v2_init(UNUSED(const device_t *info))
                   sb_ct1345_mixer_read, NULL, NULL,
                   sb_ct1345_mixer_write, NULL, NULL,
                   sb);
-    sound_add_handler(sb_get_buffer_sbpro, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sbpro);
+    sound_in_add_split_handler(sb_put_buffer_sbpro, sb);
+    sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sbpro, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sbpro);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, sb);
 
     if (device_get_config_int("receive_input"))
@@ -5121,8 +5743,10 @@ sb_pro_mcv_init(UNUSED(const device_t *info))
     sb_ct1345_mixer_reset(sb);
 
     sb->mixer_enabled = 1;
-    sound_add_handler(sb_get_buffer_sbpro, sb);
-    music_add_handler(sb_get_music_buffer_sbpro, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sbpro);
+    sound_in_add_split_handler(sb_put_buffer_sbpro, sb);
+    sound_in_start_input();
+    sb_add_music_source(sb, sb_get_music_buffer_sbpro);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, sb);
 
     /* I/O handlers activated in sb_pro_mcv_write */
@@ -5157,9 +5781,12 @@ sb_pro_compat_init(UNUSED(const device_t *info))
     sb_ct1345_mixer_reset(sb);
 
     sb->mixer_enabled = 1;
-    sound_add_handler(sb_get_buffer_sbpro, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sbpro);
+    /* the DSP records the host's input, as on the SB Pro cards. */
+    sound_in_add_split_handler(sb_put_buffer_sbpro, sb);
+    sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sbpro, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sbpro);
 
     sb->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(sb->mpu, 0, 0, M_UART, 1);
@@ -5209,11 +5836,11 @@ sb_16_init(UNUSED(const device_t *info))
     sb->mixer_sb16.output_filter = 1;
     io_sethandler(addr + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL,
                   sb_ct1745_mixer_write, NULL, NULL, sb);
-    sound_add_handler(sb_get_buffer_sb16_awe32, sb);
-    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
     sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sb16_awe32, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
@@ -5261,10 +5888,10 @@ sb_16_reply_mca_init(UNUSED(const device_t *info))
 
     sb->mixer_enabled            = 1;
     sb->mixer_sb16.output_filter = 1;
-    sound_add_handler(sb_get_buffer_sb16_awe32, sb);
-    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
     sound_in_start_input();
-    music_add_handler(sb_get_music_buffer_sb16_awe32, sb);
+    sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
@@ -5321,10 +5948,10 @@ sb_16_pnp_init(UNUSED(const device_t *info))
 
     sb->mixer_enabled            = 1;
     sb->mixer_sb16.output_filter = 1;
-    sound_add_handler(sb_get_buffer_sb16_awe32, sb);
-    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
     sound_in_start_input();
-    music_add_handler(sb_get_music_buffer_sb16_awe32, sb);
+    sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
@@ -5429,10 +6056,10 @@ sb_vibra16_pnp_init(UNUSED(const device_t *info))
 
     sb->mixer_enabled            = 1;
     sb->mixer_sb16.output_filter = 1;
-    sound_add_handler(sb_get_buffer_sb16_awe32, sb);
-    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
     sound_in_start_input();
-    music_add_handler(sb_get_music_buffer_sb16_awe32, sb);
+    sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
@@ -5529,10 +6156,10 @@ sb_16_compat_init(const device_t *info)
 
     sb->opl_enabled   = 1;
     sb->mixer_enabled = 1;
-    sound_add_handler(sb_get_buffer_sb16_awe32, sb);
-    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
     sound_in_start_input();
-    music_add_handler(sb_get_music_buffer_sb16_awe32, sb);
+    sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
 
     sb->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(sb->mpu, 0, 0, M_UART, (int) (intptr_t) info->local);
@@ -5642,12 +6269,12 @@ sb_awe32_init(UNUSED(const device_t *info))
     sb->mixer_sb16.output_filter = 1;
     io_sethandler(addr + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL,
                   sb_ct1745_mixer_write, NULL, NULL, sb);
-    sound_add_handler(sb_get_buffer_sb16_awe32, sb);
-    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
     sound_in_start_input();
     if (sb->opl_enabled)
-        music_add_handler(sb_get_music_buffer_sb16_awe32, sb);
-    wavetable_add_handler(sb_get_wavetable_buffer_sb16_awe32, sb);
+        sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
+    sb_add_wt_source(sb, sb_get_wavetable_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
@@ -5681,9 +6308,10 @@ sb_goldfinch_init(const device_t *info)
     goldfinch_t *goldfinch   = calloc(1, sizeof(goldfinch_t));
     int          onboard_ram = device_get_config_int("onboard_ram");
 
-    wavetable_add_handler(sb_get_wavetable_buffer_goldfinch, goldfinch);
-
     emu8k_init(&goldfinch->emu8k, 0, onboard_ram);
+
+    goldfinch->src_wt       = sound_source_add_stream(I_WT, sb_get_wavetable_buffer_goldfinch, goldfinch);
+    goldfinch->emu8k.clock  = sound_source_get_pos_ptr(goldfinch->src_wt);
 
     const char *pnp_rom_file = NULL;
     switch (info->local) {
@@ -5741,11 +6369,11 @@ sb_awe32_pnp_init(const device_t *info)
     sb_dsp_set_real_opl(&sb->dsp, 1);
     sb->mixer_enabled            = 1;
     sb->mixer_sb16.output_filter = 1;
-    sound_add_handler(sb_get_buffer_sb16_awe32, sb);
-    sound_in_add_handler(sb_put_buffer_sb16_awe32, sb);
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
     sound_in_start_input();
-    music_add_handler(sb_get_music_buffer_sb16_awe32, sb);
-    wavetable_add_handler(sb_get_wavetable_buffer_sb16_awe32, sb);
+    sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
+    sb_add_wt_source(sb, sb_get_wavetable_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
@@ -5922,13 +6550,15 @@ ess_x488_init(UNUSED(const device_t *info))
                       ess_mixer_read, NULL, NULL,
                       ess_mixer_write, NULL, NULL,
                       ess);
-        sound_add_handler(sb_get_buffer_ess, ess);
-        music_add_handler(sb_get_music_buffer_ess, ess);
+        sb_add_snd_source(ess, sb_get_buffer_ess);
+        sb_add_music_source(ess, sb_get_music_buffer_ess);
         sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
     } else {
-        sound_add_handler(sb_get_buffer_ess488, ess);
-        music_add_handler(sb_get_music_buffer_ess488, ess);
+        sb_add_snd_source(ess, sb_get_buffer_ess488);
+        sb_add_music_source(ess, sb_get_music_buffer_ess488);
     }
+    sound_in_add_handler(ess_put_buffer_esx488, ess);
+    sound_in_start_input();
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &ess->dsp);
@@ -5936,6 +6566,24 @@ ess_x488_init(UNUSED(const device_t *info))
     if (device_get_config_int("gameport")) {
         ess->gameport      = gameport_add(&gameport_200_device);
         ess->gameport_addr = 0x200;
+    }
+
+    int c = 0;
+    double  attenuation;
+    for (c = 0; c < 16; c++) {
+        attenuation = -6.0;
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
     }
 
     return ess;
@@ -6017,8 +6665,10 @@ ess_x688_init(UNUSED(const device_t *info))
                   ess_mixer_read, NULL, NULL,
                   ess_mixer_write, NULL, NULL,
                   ess);
-    sound_add_handler(sb_get_buffer_ess, ess);
-    music_add_handler(sb_get_music_buffer_ess, ess);
+    sb_add_snd_source(ess, sb_get_buffer_ess);
+    sb_add_music_source(ess, sb_get_music_buffer_ess);
+    sound_in_add_split_handler(ess_put_buffer, ess);
+    sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
     if (info->local && device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
@@ -6049,6 +6699,24 @@ ess_x688_init(UNUSED(const device_t *info))
         other_ide_present++;
 
         ess->has_ide = 1;
+    }
+
+    int c = 0;
+    double  attenuation;
+    for (c = 0; c < 16; c++) {
+        attenuation = -6.0;
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
     }
 
     return ess;
@@ -6094,8 +6762,10 @@ ess_x688_pnp_init(UNUSED(const device_t *info))
     ess->mixer_ess.output_filter = 1;
 
     ess->mixer_enabled = 1;
-    sound_add_handler(sb_get_buffer_ess, ess);
-    music_add_handler(sb_get_music_buffer_ess, ess);
+    sb_add_snd_source(ess, sb_get_buffer_ess);
+    sb_add_music_source(ess, sb_get_music_buffer_ess);
+    sound_in_add_split_handler(ess_put_buffer, ess);
+    sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
     if ((info->local & 1) && device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
@@ -6166,6 +6836,24 @@ ess_x688_pnp_init(UNUSED(const device_t *info))
 
     ide_remove_handlers(3);
 
+    int c = 0;
+    double  attenuation;
+    for (c = 0; c < 16; c++) {
+        attenuation = -6.0;
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+    }
+
     return ess;
 }
 
@@ -6187,8 +6875,10 @@ ess_x688_mca_init(UNUSED(const device_t *info))
     ess->mixer_ess.output_filter = 1;
 
     ess->mixer_enabled = 1;
-    sound_add_handler(sb_get_buffer_ess, ess);
-    music_add_handler(sb_get_music_buffer_ess, ess);
+    sb_add_snd_source(ess, sb_get_buffer_ess);
+    sb_add_music_source(ess, sb_get_music_buffer_ess);
+    sound_in_add_split_handler(ess_put_buffer, ess);
+    sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
     if (info->local && device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
@@ -6222,6 +6912,24 @@ ess_x688_mca_init(UNUSED(const device_t *info))
         mca_add(ess_x688_mca_read, ess_soundpiper_mca_write, sb_mcv_feedb, NULL, ess);
         ess->pos_regs[0] = 0x30;
         ess->pos_regs[1] = 0x51;
+    }
+
+    int c = 0;
+    double  attenuation;
+    for (c = 0; c < 16; c++) {
+        attenuation = -6.0;
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
     }
 
     return ess;
@@ -6272,8 +6980,10 @@ ess_1x88_onboard_init(const device_t *info)
 
     ess->mixer_enabled = 1;
     ess->mixer_ess.regs[0x40] = 0x02;
-    sound_add_handler(sb_get_buffer_ess, ess);
-    music_add_handler(sb_get_music_buffer_ess, ess);
+    sb_add_snd_source(ess, sb_get_buffer_ess);
+    sb_add_music_source(ess, sb_get_music_buffer_ess);
+    sound_in_add_split_handler(ess_put_buffer, ess);
+    sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
@@ -6325,7 +7035,7 @@ ess_1x88_onboard_init(const device_t *info)
     }
     /* ES188x secondary DAC */
     if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1888) {
-        sound_add_handler(sb_get_buffer_ess_dac2, ess);
+        sb_add_dac2_source(ess);
         timer_add(&ess->ess_dac2_timer, ess_dac2_poll, ess, 0);
         if ((is_compaq) || (ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1887)) { /* 1887 and Compaq 1888 */
             ess->ess_dac2_irq = 0; /* Use shared IRQ */
@@ -6364,6 +7074,22 @@ ess_1x88_onboard_init(const device_t *info)
         ess_att_6bits[c] = (attenuation * 65536);
     }
 
+    for (c = 0; c < 16; c++) {
+        attenuation = -6.0;
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+    }
+
     return ess;
 }
 
@@ -6375,7 +7101,7 @@ ess_186x_init(const device_t *info)
     fm_driver_get_cs(FM_ESFM, &ess->opl);
 
     sb_dsp_set_real_opl(&ess->dsp, 1);
-    if (info->local)
+    if (info->local & 1)
         sb_dsp_init(&ess->dsp, SBPRO_DSP_301, SB_SUBTYPE_ESS_ES1869, ess);
     else
         sb_dsp_init(&ess->dsp, SBPRO_DSP_301, SB_SUBTYPE_ESS_ES1868, ess);
@@ -6387,8 +7113,10 @@ ess_186x_init(const device_t *info)
     ess->mixer_ess.output_filter = 1;
 
     ess->mixer_enabled = 1;
-    sound_add_handler(sb_get_buffer_ess, ess);
-    music_add_handler(sb_get_music_buffer_ess, ess);
+    sb_add_snd_source(ess, sb_get_buffer_ess);
+    sb_add_music_source(ess, sb_get_music_buffer_ess);
+    sound_in_add_split_handler(ess_put_buffer, ess);
+    sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
@@ -6406,10 +7134,13 @@ ess_186x_init(const device_t *info)
 
     ess->gameport = gameport_add(&gameport_pnp_device);
 
-    device_add(&ide_qua_pnp_device);
-    other_ide_present++;
+    /* On-board chips have their IDE interface left unconnected. */
+    if (!(info->local & 2)) {
+        device_add(&ide_qua_pnp_device);
+        other_ide_present++;
 
-    ess->has_ide = 1;
+        ess->has_ide = 1;
+    }
 
     const char *pnp_rom_file = NULL;
     uint16_t    pnp_rom_len  = 512;
@@ -6435,7 +7166,6 @@ ess_186x_init(const device_t *info)
     ess->pnp_card = isapnp_add_card(pnp_rom, sizeof(ess->pnp_rom), ess_186x_pnp_config_changed,
                                     NULL, NULL, NULL, ess);
     io_sethandler(0x0279, 0x0001, NULL, NULL, NULL, es186x_pnp_write, NULL, NULL, ess);
-    ess->es186x_bypass_conf = (isapnp_device_config_t *) calloc(1, sizeof(isapnp_device_config_t));
 
     sb_dsp_setaddr(&ess->dsp, 0);
     sb_dsp_setirq(&ess->dsp, 0);
@@ -6447,9 +7177,10 @@ ess_186x_init(const device_t *info)
     ess->gameport_addr = 0;
     gameport_remap(ess->gameport, 0);
 
-    ide_remove_handlers(3);
+    if (ess->has_ide)
+        ide_remove_handlers(3);
 
-    sound_add_handler(sb_get_buffer_ess_dac2, ess);
+    sb_add_dac2_source(ess);
     timer_add(&ess->ess_dac2_timer, ess_dac2_poll, ess, 0);
     ess->ess_dac2_irq = 0; /* Use shared IRQ */
     ess->ess_dac2_dma = ISAPNP_DMA_DISABLED;
@@ -6491,6 +7222,22 @@ ess_186x_init(const device_t *info)
         attenuation = pow(10, attenuation / 10);
 
         ess_att_6bits[c] = (attenuation * 65536);
+    }
+
+    for (c = 0; c < 16; c++) {
+        attenuation = -6.0;
+        if (c & 0x01)
+            attenuation += 1.5;
+        if (c & 0x02)
+            attenuation += 3.0;
+        if (c & 0x04)
+            attenuation += 6.0;
+        if (c & 0x08)
+            attenuation += 12.0;
+
+        attenuation = pow(10, attenuation / 10);
+
+        ess_input_gain_vols_4bits[c] = (int) (attenuation);
     }
 
     return ess;
@@ -6563,6 +7310,34 @@ solo1_legacy_dma_writew(void *priv, uint16_t val)
  */
 extern void sb_doreset(sb_dsp_t *dsp);
 
+/* The Solo-1 legacy core's Audio 1 interrupt: on the Solo-1's INTA pin
+   when it is attached there, and on the Sound Blaster ISA IRQ. */
+static void
+ess_solo1_legacy_dsp_irq(void *priv, int set)
+{
+    const sb_t *ess = (const sb_t *) priv;
+
+    if (ess->solo1_irq_update != NULL)
+        ess->solo1_irq_update(ess->solo1_irq_priv, set);
+
+    /* Software that uses the Sound Blaster compatible interface (DOS) waits for the ISA IRQ. */
+    if (ess->dsp.sb_irqnum) {
+        if (set)
+            picint(1 << ess->dsp.sb_irqnum);
+        else
+            picintc(1 << ess->dsp.sb_irqnum);
+    }
+}
+
+static void
+ess_solo1_legacy_mpu_irq(void *priv, int set)
+{
+    const sb_t *ess = (const sb_t *) priv;
+
+    if (ess->solo1_irq_update != NULL)
+        ess->solo1_irq_update(ess->solo1_irq_priv, set);
+}
+
 void *
 ess_solo1_legacy_init(void)
 {
@@ -6581,14 +7356,15 @@ ess_solo1_legacy_init(void)
                       solo1_legacy_dma_writew,
                       ess);
     sb_dsp_setdma16_supported(&ess->dsp, 0);
+    sb_dsp_irq_attach(&ess->dsp, ess_solo1_legacy_dsp_irq, ess);
     ess_solo1_mixer_reset(ess);
 
     ess->mixer_ess.input_filter  = 1;
     ess->mixer_ess.output_filter = 1;
     ess->mixer_enabled           = 1;
 
-    sound_add_handler(sb_get_buffer_ess, ess);
-    music_add_handler(sb_get_music_buffer_ess, ess);
+    sb_add_snd_source(ess, sb_get_buffer_ess);
+    sb_add_music_source(ess, sb_get_music_buffer_ess);
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
 
     ess->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
@@ -6829,6 +7605,54 @@ ess_solo1_legacy_audio2_gain(void *priv, int channel)
     return source * master;
 }
 
+/* Route the Audio 1 and MPU-401 interrupts to irq_update, the Solo-1's
+   INTA pin, or with NULL back to the ISA IRQ's ess_solo1_legacy_config()
+   was given (serial IRQ). */
+void
+ess_solo1_legacy_irq_attach(void *priv, void (*irq_update)(void *priv, int set), void *irq_priv)
+{
+    sb_t *ess = (sb_t *) priv;
+
+    if (ess == NULL)
+        return;
+
+    if ((ess->solo1_irq_update == irq_update) && (ess->solo1_irq_priv == irq_priv))
+        return;
+
+    /* Drop whatever the old route has asserted. */
+    if (ess->dsp.sb_irq8 || ess->dsp.sb_irq16)
+        ess_solo1_legacy_dsp_irq(ess, 0);
+    if ((ess->mpu != NULL) && (ess->mpu->irq > 0) && (ess->mpu->irq <= 15))
+        picint_common(1 << ess->mpu->irq, PIC_IRQ_EDGE, 0, NULL);
+
+    ess->solo1_irq_update = irq_update;
+    ess->solo1_irq_priv   = irq_priv;
+
+    if (ess->mpu != NULL)
+        mpu401_irq_attach(ess->mpu, (irq_update != NULL) ? ess_solo1_legacy_mpu_irq : NULL, NULL, ess);
+}
+
+/* The Audio 1 (SB) and MPU-401 halves of the Solo-1's IRQ status
+   (IOBase+7 bits 4 and 7): set while the source is requesting. The MPU-401
+   requests while it has data for the host, as MPU401_ReadRaiseIRQ() drives
+   its line; irq_pending is not cleared by reads in UART mode. */
+uint8_t
+ess_solo1_legacy_irq_status(void *priv)
+{
+    const sb_t *ess = (const sb_t *) priv;
+    uint8_t     ret = 0x00;
+
+    if (ess == NULL)
+        return ret;
+
+    if (ess->dsp.sb_irq8 || ess->dsp.sb_irq16)
+        ret |= 0x10;
+    if ((ess->mpu != NULL) && ess->mpu->queue_used)
+        ret |= 0x80;
+
+    return ret;
+}
+
 uint8_t
 ess_solo1_legacy_mpu_read(void *priv, uint16_t addr)
 {
@@ -6851,6 +7675,18 @@ ess_solo1_legacy_mpu_write(void *priv, uint16_t addr, uint8_t val)
     mpu401_write(addr, val, ess->mpu);
 }
 
+/* The native game port (PCI BAR4) is the same port as the legacy one. */
+void
+ess_solo1_legacy_native_gameport(void *priv, uint16_t addr)
+{
+    sb_t *ess = (sb_t *) priv;
+
+    if ((ess == NULL) || (ess->gameport == NULL))
+        return;
+
+    gameport_remap_alt(ess->gameport, addr, 0x04);
+}
+
 void
 ess_solo1_legacy_close(void *priv)
 {
@@ -6863,6 +7699,14 @@ void
 sb_close(void *priv)
 {
     sb_t *sb = (sb_t *) priv;
+
+    sound_source_remove(sb->src_snd);
+    sound_source_remove(sb->src_cms);
+    sound_source_remove(sb->src_music);
+    sound_source_remove(sb->src_wt);
+    sound_source_remove(sb->src_dac2);
+    sound_line_monitor_remove(sb->line_mon);
+
     sb_dsp_close(&sb->dsp);
 
     free(sb);
@@ -6873,6 +7717,8 @@ sb_goldfinch_close(void *priv)
 {
     goldfinch_t *goldfinch = (goldfinch_t *) priv;
 
+    sound_source_remove(goldfinch->src_wt);
+
     emu8k_close(&goldfinch->emu8k);
 
     free(goldfinch);
@@ -6882,6 +7728,8 @@ static void
 sb_awe32_close(void *priv)
 {
     sb_t *sb = (sb_t *) priv;
+
+    sound_source_remove(sb->src_wt);
 
     emu8k_close(&sb->emu8k);
 
@@ -8696,7 +9544,7 @@ static const device_config_t ess_688_config[] = {
     },
     {
         .name           = "ide_ctrl",
-        .description    = "IDE Controller",
+        .description    = "IDE controller",
         .type           = CONFIG_HEX16,
         .default_string = NULL,
         .default_int    = 0x0000,
@@ -8805,7 +9653,7 @@ static const device_config_t ess_1688_config[] = {
     },
     {
         .name           = "ide_ctrl",
-        .description    = "IDE Controller",
+        .description    = "IDE controller",
         .type           = CONFIG_HEX16,
         .default_string = NULL,
         .default_int    = 0x0000,
@@ -8976,7 +9824,7 @@ static const device_config_t ess_1688_pnp_config[] = {
 const device_t thunderboard_device = {
     .name          = "Media Vision Thunder Board",
     .internal_name = "thunderboard",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = THUNDERBOARD,
     .init          = thunderboard_init,
     .close         = sb_close,
@@ -8990,7 +9838,7 @@ const device_t thunderboard_device = {
 const device_t sb_1_device = {
     .name          = "Sound Blaster v1.0",
     .internal_name = "sb",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = SB_1,
     .init          = sb_init,
     .close         = sb_close,
@@ -9004,7 +9852,7 @@ const device_t sb_1_device = {
 const device_t sb_15_device = {
     .name          = "Sound Blaster v1.5",
     .internal_name = "sb1.5",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = SB_15,
     .init          = sb_init,
     .close         = sb_close,
@@ -9018,7 +9866,7 @@ const device_t sb_15_device = {
 const device_t sb_mcv_device = {
     .name          = "Sound Blaster MCV",
     .internal_name = "sbmcv",
-    .flags         = DEVICE_MCA,
+    .flags         = DEVICE_MCA | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = sb_mcv_init,
     .close         = sb_close,
@@ -9032,7 +9880,7 @@ const device_t sb_mcv_device = {
 const device_t sb_2_device = {
     .name          = "Sound Blaster v2.0",
     .internal_name = "sb2.0",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = SB_2,
     .init          = sb_init,
     .close         = sb_close,
@@ -9046,7 +9894,7 @@ const device_t sb_2_device = {
 const device_t sb_pro_v1_device = {
     .name          = "Sound Blaster Pro v1",
     .internal_name = "sbprov1",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = sb_pro_v1_init,
     .close         = sb_close,
@@ -9060,7 +9908,7 @@ const device_t sb_pro_v1_device = {
 const device_t sb_pro_v2_device = {
     .name          = "Sound Blaster Pro v2",
     .internal_name = "sbprov2",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = sb_pro_v2_init,
     .close         = sb_close,
@@ -9074,7 +9922,7 @@ const device_t sb_pro_v2_device = {
 const device_t sb_pro_mcv_device = {
     .name          = "Sound Blaster Pro MCV",
     .internal_name = "sbpromcv",
-    .flags         = DEVICE_MCA,
+    .flags         = DEVICE_MCA | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = sb_pro_mcv_init,
     .close         = sb_close,
@@ -9265,7 +10113,7 @@ const device_t sb_16_pnp_ide_device = {
     .speed_changed = sb_speed_changed,
     .force_redraw  = NULL,
     .config        = sb_16_pnp_config,
-    .short_name    = "Creative SB16",
+    .short_name    = "SB16",
     .ide_boards    = ide_boards_quaternary
 };
 
@@ -9323,7 +10171,7 @@ const device_t sb_32_pnp_device = {
     .speed_changed = sb_speed_changed,
     .force_redraw  = NULL,
     .config        = sb_32_pnp_config,
-    .short_name    = "Creative SB32",
+    .short_name    = "SB32",
     .ide_boards    = ide_boards_quaternary
 };
 
@@ -9353,7 +10201,7 @@ const device_t sb_awe32_pnp_device = {
     .speed_changed = sb_speed_changed,
     .force_redraw  = NULL,
     .config        = sb_awe32_pnp_config,
-    .short_name    = "Creative AWE32",
+    .short_name    = "AWE32",
     .ide_boards    = ide_boards_quaternary
 };
 
@@ -9370,7 +10218,7 @@ const device_t sb_awe32_ide_pnp_device = {
     .force_redraw  = NULL,
     .config        = sb_awe32_pnp_config,
     .alias         = "Sound Blaster AWE32 IDE PnP Internet Enhanced",
-    .short_name    = "Creative AWE32",
+    .short_name    = "AWE32",
     .ide_boards    = ide_boards_quaternary
 };
 
@@ -9414,7 +10262,7 @@ const device_t sb_awe64_ide_device = {
     .speed_changed = sb_speed_changed,
     .force_redraw  = NULL,
     .config        = sb_awe64_config,
-    .short_name    = "Creative AWE64",
+    .short_name    = "AWE64",
     .ide_boards    = ide_boards_quaternary
 };
 
@@ -9435,7 +10283,7 @@ const device_t sb_awe64_gold_device = {
 const device_t ess_488_device = {
     .name          = "ESS AudioDrive ES488",
     .internal_name = "ess_es488",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = ess_x488_init,
     .close         = sb_close,
@@ -9449,7 +10297,7 @@ const device_t ess_488_device = {
 const device_t ess_1488_device = {
     .name          = "ESS AudioDrive ES1488",
     .internal_name = "ess_es1488",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA | DEVICE_AUDIO_IN,
     .local         = 1,
     .init          = ess_x488_init,
     .close         = sb_close,
@@ -9463,7 +10311,7 @@ const device_t ess_1488_device = {
 const device_t ess_688_device = {
     .name          = "ESS AudioDrive ES688",
     .internal_name = "ess_es688",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = ess_x688_init,
     .close         = sb_close,
@@ -9479,7 +10327,7 @@ const device_t ess_688_device = {
 const device_t ess_ess0100_pnp_device = {
     .name          = "ESS AudioDrive ES688 (ESS0100) PnP",
     .internal_name = "ess_ess0100_pnp",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = ess_x688_pnp_init,
     .close         = sb_close,
@@ -9495,7 +10343,7 @@ const device_t ess_ess0100_pnp_device = {
 const device_t ess_1688_device = {
     .name          = "ESS AudioDrive ES1688",
     .internal_name = "ess_es1688",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 1,
     .init          = ess_x688_init,
     .close         = sb_close,
@@ -9511,7 +10359,7 @@ const device_t ess_1688_device = {
 const device_t ess_1688_compaq_device = {
     .name          = "ESS AudioDrive ES1688 (Compaq)",
     .internal_name = "ess_es1688_compaq",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = ess_1x88_onboard_init,
     .close         = sb_close,
@@ -9525,7 +10373,7 @@ const device_t ess_1688_compaq_device = {
 const device_t ess_ess0102_pnp_device = {
     .name          = "ESS AudioDrive ES1688 (ESS0102) PnP",
     .internal_name = "ess_ess0102_pnp",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 1,
     .init          = ess_x688_pnp_init,
     .close         = sb_close,
@@ -9541,7 +10389,7 @@ const device_t ess_ess0102_pnp_device = {
 const device_t ess_ess0968_pnp_688_device = {
     .name          = "ESS AudioDrive ES688 (ESS0968) PnP",
     .internal_name = "ess_ess0968_pnp_es688",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 2,
     .init          = ess_x688_pnp_init,
     .close         = sb_close,
@@ -9557,7 +10405,7 @@ const device_t ess_ess0968_pnp_688_device = {
 const device_t ess_ess0968_pnp_device = {
     .name          = "ESS AudioDrive ES1688 (ESS0968) PnP",
     .internal_name = "ess_ess0968_pnp",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 3,
     .init          = ess_x688_pnp_init,
     .close         = sb_close,
@@ -9573,7 +10421,7 @@ const device_t ess_ess0968_pnp_device = {
 const device_t ess_soundpiper_16_mca_device = {
     .name          = "SoundPiper 16 (ESS AudioDrive ES688) MCA",
     .internal_name = "soundpiper_16_mca",
-    .flags         = DEVICE_MCA,
+    .flags         = DEVICE_MCA | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = ess_x688_mca_init,
     .close         = sb_close,
@@ -9587,7 +10435,7 @@ const device_t ess_soundpiper_16_mca_device = {
 const device_t ess_soundpiper_32_mca_device = {
     .name          = "SoundPiper 32 (ESS AudioDrive ES1688) MCA",
     .internal_name = "soundpiper_32_mca",
-    .flags         = DEVICE_MCA,
+    .flags         = DEVICE_MCA | DEVICE_AUDIO_IN,
     .local         = 1,
     .init          = ess_x688_mca_init,
     .close         = sb_close,
@@ -9601,7 +10449,7 @@ const device_t ess_soundpiper_32_mca_device = {
 const device_t ess_chipchat_16_mca_device = {
     .name          = "ChipChat 16 (ESS AudioDrive ES1688) MCA",
     .internal_name = "chipchat_16_mca",
-    .flags         = DEVICE_MCA,
+    .flags         = DEVICE_MCA | DEVICE_AUDIO_IN,
     .local         = 2,
     .init          = ess_x688_mca_init,
     .close         = sb_close,
@@ -9615,7 +10463,7 @@ const device_t ess_chipchat_16_mca_device = {
 const device_t ess_1788_device = {
     .name          = "ESS AudioDrive ES1788/ES1698", /* ES1698 is a rebadged ES1788 */
     .internal_name = "ess_es1788",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 1,
     .init          = ess_1x88_onboard_init,
     .close         = sb_close,
@@ -9629,7 +10477,7 @@ const device_t ess_1788_device = {
 const device_t ess_1888_device = {
     .name          = "ESS AudioDrive ES1888",
     .internal_name = "ess_es1888",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 2,
     .init          = ess_1x88_onboard_init,
     .close         = sb_close,
@@ -9643,7 +10491,7 @@ const device_t ess_1888_device = {
 const device_t ess_1888_compaq_device = {
     .name          = "ESS AudioDrive ES1888 (Compaq)",
     .internal_name = "ess_es1888_compaq",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 0x12,
     .init          = ess_1x88_onboard_init,
     .close         = sb_close,
@@ -9657,7 +10505,7 @@ const device_t ess_1888_compaq_device = {
 const device_t ess_1887_device = {
     .name          = "ESS AudioDrive ES1887",
     .internal_name = "ess_es1887",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 3,
     .init          = ess_1x88_onboard_init,
     .close         = sb_close,
@@ -9671,7 +10519,7 @@ const device_t ess_1887_device = {
 const device_t ess_1868_device = {
     .name          = "ESS AudioDrive ES1868",
     .internal_name = "ess_es1868",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 0,
     .init          = ess_186x_init,
     .close         = sb_close,
@@ -9687,7 +10535,7 @@ const device_t ess_1868_device = {
 const device_t ess_1869_device = {
     .name          = "ESS AudioDrive ES1869",
     .internal_name = "ess_es1869",
-    .flags         = DEVICE_ISA16,
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
     .local         = 1,
     .init          = ess_186x_init,
     .close         = sb_close,
@@ -9698,4 +10546,130 @@ const device_t ess_1869_device = {
     .config        = ess_1688_pnp_config,
     .short_name    = "ESS ES1869",
     .ide_boards    = ide_boards_quaternary
+};
+
+const device_t ess_1869_onboard_device = {
+    .name          = "ESS AudioDrive ES1869 (On-Board)",
+    .internal_name = "ess_es1869_onboard",
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
+    .local         = 1 | 2,
+    .init          = ess_186x_init,
+    .close         = sb_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = sb_speed_changed,
+    .force_redraw  = NULL,
+    .config        = ess_1688_pnp_config
+};
+
+/* IRQ 0 means no IRQ selected. */
+static void
+sb_emu8008_legacy_irq_update(void *priv, int set)
+{
+    const sb_dsp_t *dsp = (sb_dsp_t *) priv;
+
+    if (!dsp->sb_irqnum)
+        return;
+
+    if (set)
+        picint(1 << dsp->sb_irqnum);
+    else
+        picintc(1 << dsp->sb_irqnum);
+}
+
+static void *
+sb_emu8008_legacy_init(UNUSED(const device_t *info))
+{
+    sb_t *sb = calloc(1, sizeof(sb_t));
+
+    sb->opl_enabled = 1;
+    fm_driver_get_cs(FM_CQM, &sb->opl);
+
+    sb_dsp_set_real_opl(&sb->dsp, 1);
+    sb_dsp_init(&sb->dsp, SBAWE64_DSP_416, SB_SUBTYPE_DEFAULT, sb);
+    sb_dsp_setdma16_supported(&sb->dsp, 1);
+    sb_ct1745_mixer_reset(sb);
+
+    sb->mixer_enabled            = 1;
+    sb->mixer_sb16.output_filter = 1;
+    sb_add_snd_source(sb, sb_get_buffer_sb16_awe32);
+    sound_in_add_split_handler(sb_put_buffer_sb16_awe32, sb);
+    sound_in_start_input();
+    sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
+    sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+
+    /* There is no high DMA channel; 16-bit transfers use the 8-bit one. */
+    sb_dsp_setdma16(&sb->dsp, ISAPNP_DMA_DISABLED);
+    sb_dsp_setdma16_enabled(&sb->dsp, 0);
+    sb_dsp_irq_attach(&sb->dsp, sb_emu8008_legacy_irq_update, &sb->dsp);
+
+    /* Resources are decoded by the PCI device (sb_emu8008_legacy_config). */
+    sb_dsp_setaddr(&sb->dsp, 0);
+    sb_dsp_setirq(&sb->dsp, 0);
+    sb_dsp_setdma8(&sb->dsp, ISAPNP_DMA_DISABLED);
+    sb_dsp_setdma16_8(&sb->dsp, 0xff);
+
+    return sb;
+}
+
+void
+sb_emu8008_legacy_config(void *priv, uint16_t sb_addr, uint16_t fm_addr, int irq, int dma)
+{
+    sb_t    *sb     = (sb_t *) priv;
+    uint16_t old_sb;
+
+    if (sb == NULL)
+        return;
+
+    old_sb = sb->dsp.sb_addr;
+    if (old_sb) {
+        io_removehandler(old_sb, 0x0004, sb->opl.read, NULL, NULL, sb->opl.write, NULL, NULL, sb->opl.priv);
+        io_removehandler(old_sb + 8, 0x0002, sb->opl.read, NULL, NULL, sb->opl.write, NULL, NULL, sb->opl.priv);
+        io_removehandler(old_sb + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL, sb_ct1745_mixer_write, NULL, NULL, sb);
+    }
+    sb_dsp_setaddr(&sb->dsp, sb_addr);
+    if (sb_addr) {
+        io_sethandler(sb_addr, 0x0004, sb->opl.read, NULL, NULL, sb->opl.write, NULL, NULL, sb->opl.priv);
+        io_sethandler(sb_addr + 8, 0x0002, sb->opl.read, NULL, NULL, sb->opl.write, NULL, NULL, sb->opl.priv);
+        io_sethandler(sb_addr + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL, sb_ct1745_mixer_write, NULL, NULL, sb);
+    }
+
+    if (sb->opl_pnp_addr)
+        io_removehandler(sb->opl_pnp_addr, 0x0004, sb->opl.read, NULL, NULL, sb->opl.write, NULL, NULL, sb->opl.priv);
+    sb->opl_pnp_addr = fm_addr;
+    if (fm_addr)
+        io_sethandler(fm_addr, 0x0004, sb->opl.read, NULL, NULL, sb->opl.write, NULL, NULL, sb->opl.priv);
+
+    if ((irq != sb->dsp.sb_irqnum) && sb->dsp.sb_irqnum)
+        picintc(1 << sb->dsp.sb_irqnum);
+    sb_dsp_setirq(&sb->dsp, irq);
+
+    sb_dsp_setdma8(&sb->dsp, (dma >= 0) ? dma : ISAPNP_DMA_DISABLED);
+    sb_dsp_setdma16_8(&sb->dsp, (dma >= 0) ? dma : 0xff);
+}
+
+static void
+sb_emu8008_legacy_reset(void *priv)
+{
+    sb_t *sb = (sb_t *) priv;
+
+    if (sb == NULL)
+        return;
+
+    sb_doreset(&sb->dsp);
+    sb_ct1745_mixer_reset(sb);
+}
+
+const device_t sb_emu8008_legacy_device = {
+    .name          = "Creative Sound Blaster AWE64D Legacy SB16",
+    .internal_name = "sb_emu8008_legacy",
+    .flags         = DEVICE_ISA16 | DEVICE_AUDIO_IN,
+    .local         = 0,
+    .init          = sb_emu8008_legacy_init,
+    .close         = sb_close,
+    .reset         = sb_emu8008_legacy_reset,
+    .available     = NULL,
+    .speed_changed = sb_speed_changed,
+    .force_redraw  = NULL,
+    .config        = NULL
 };

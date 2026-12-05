@@ -23,8 +23,28 @@
 #define IMG_FMT_VHD_FIXED   3
 #define IMG_FMT_VHD_DYNAMIC 4
 #define IMG_FMT_VHD_DIFF    5
+#define IMG_FMT_NHD         6
+
+#define HDD_IMAGE_RAW       0
+#define HDD_IMAGE_HDI       1
+#define HDD_IMAGE_HDX       2
+#define HDD_IMAGE_VHD       3
+#define HDD_IMAGE_NHD       4
+
+#define HDD_VHD_BLOCK_LARGE 4096
+#define HDD_VHD_BLOCK_SMALL 1024
 
 #define HDD_NUM             88 /* total of 88 images supported */
+/*
+   Slots after the configured ones, one per removable disk drive (RDISK_NUM).
+   A removable drive on the IDE (ATA) bus uses its slot for the geometry and
+   timing the IDE code reads from hdd[], while hdd_image_read() and friends
+   pass sector I/O on that slot to the cartridge image (rdisk_ata_*()). They
+   are never configured, saved or listed as hard disks.
+ */
+#define HDD_RDISK_SLOTS     4
+#define HDD_SLOTS           (HDD_NUM + HDD_RDISK_SLOTS)
+#define HDD_IS_RDISK_SLOT(id) (((id) >= HDD_NUM) && ((id) < HDD_SLOTS))
 
 /* Hard Disk bus types. */
 #if 0
@@ -65,17 +85,30 @@ enum {
 };
 #else
 enum {
-    HDD_BUS_DISABLED =  0,
-    HDD_BUS_MFM      =  1,
-    HDD_BUS_XTA      =  2,
-    HDD_BUS_ESDI     =  3,
-    HDD_BUS_LPT      =  6,
-    HDD_BUS_IDE      =  7,
-    HDD_BUS_ATAPI    =  8,
-    HDD_BUS_SCSI     =  9,
-    HDD_BUS_USB      = 10
+    HDD_BUS_DISABLED = 0,
+    HDD_BUS_MFM      = 1,
+    HDD_BUS_XTA      = 2,
+    HDD_BUS_ESDI     = 3,
+    HDD_BUS_LPT      = 6,
+    HDD_BUS_IDE      = 7,
+    HDD_BUS_ATAPI    = 8,
+    HDD_BUS_SCSI     = 9,
+    HDD_BUS_USB      = 10,
+    HDD_BUS_SASI     = 16, /* Shared storage UI IDs 12..15 belong to CD-ROM buses. */
+    HDD_BUS_MAX      = HDD_BUS_SASI + 1
 };
 #endif
+
+/* The bridge of a hard disk on bus LPT. */
+enum {
+    HDD_LPT_ON26 = 0, /* OnSpec 90c26 */
+    HDD_LPT_EPAT = 1, /* Shuttle EPAT */
+    HDD_LPT_EPIA = 2, /* Shuttle EPIA */
+    HDD_LPT_BPCK = 3, /* MicroSolutions BackPack */
+    HDD_LPT_FRPW = 4, /* Freecom Power */
+    HDD_LPT_FRIQ = 5, /* Freecom IQ */
+    HDD_LPT_BRIDGES
+};
 
 enum {
     HDD_OP_SEEK  = 0,
@@ -92,6 +125,9 @@ typedef struct hdd_preset_t {
     const char *vendor;
     const char *model;
     const char *version;
+    uint32_t    tracks; /* Default image geometry; 0 = unknown. */
+    uint32_t    hpc;
+    uint32_t    spt;
     uint32_t    zones;
     uint32_t    avg_spt;
     uint32_t    heads;
@@ -146,6 +182,7 @@ typedef struct hard_disk_t {
         uint8_t           channel;
 
         uint8_t           mfm_channel;
+        uint8_t           sasi_channel;
         uint8_t           esdi_channel;
         uint8_t           xta_channel;
         uint8_t           ide_channel;
@@ -159,7 +196,7 @@ typedef struct hard_disk_t {
                                         READ-ONLY */
     uint8_t            raw_device;   /* Path is a raw block device
                                         (e.g. /dev/sdX, /dev/diskN) */
-    uint8_t            pad0;
+    uint8_t            lpt_bridge;   /* Bus LPT: HDD_LPT_* */
 
     void              *priv;
 
@@ -208,13 +245,65 @@ typedef struct hard_disk_t {
     double             cyl_switch_usec;
 } hard_disk_t;
 
-extern hard_disk_t  hdd[HDD_NUM];
+#ifdef EMU_DEVICE_H
+extern const device_t *hdd_lpt_bridge_device(int bridge);
+#endif
+extern const char *hdd_lpt_bridge_get_internal_name(int bridge);
+extern int         hdd_lpt_bridge_get_from_internal_name(const char *s);
+extern const char *hdd_lpt_bridge_get_name(int bridge);
+extern int         cdrom_lpt_bridge_valid(int bridge);
+
+extern hard_disk_t  hdd[HDD_SLOTS];
 extern unsigned int hdd_table[128][3];
+extern hdd_preset_t hdd_speed_presets[];
+extern const int    hdd_speed_presets_num;
 
 extern int   hdd_init(void);
 extern int   hdd_string_to_bus(char *str, int cdrom);
 extern char *hdd_bus_to_string(int bus, int cdrom);
 extern int   hdd_is_valid(int c);
+
+typedef enum hdd_image_result_t {
+    HDD_IMAGE_OK                = 0,
+    HDD_IMAGE_ERR_INVALID_PARAM = -1,
+    HDD_IMAGE_ERR_OPEN          = -2,
+    HDD_IMAGE_ERR_IO            = -3,
+    HDD_IMAGE_ERR_TOO_LARGE     = -4,
+    HDD_IMAGE_ERR_UNSUPPORTED   = -5,
+    HDD_IMAGE_ERR_TRUNCATED     = -6,
+    HDD_IMAGE_ERR_VHD_TIMESTAMP = -7,
+    HDD_IMAGE_ERR_VHD           = -8,
+    HDD_IMAGE_ERR_EXISTS        = -9
+} hdd_image_result_t;
+
+typedef void (*hdd_image_progress_cb_t)(int percent, void *priv);
+
+typedef struct hdd_image_create_params_t {
+    const char             *path;
+    int                     format;
+    uint32_t                cylinders;
+    uint32_t                heads;
+    uint32_t                spt;
+    uint32_t                sector_size;
+    uint32_t                vhd_blocksize;
+    const char             *vhd_parent;
+    int                     exclusive;
+    hdd_image_progress_cb_t progress_cb;
+    void                   *progress_priv;
+} hdd_image_create_params_t;
+
+typedef struct hdd_image_info_t {
+    uint8_t  type;
+    uint8_t  is_block_device;
+    uint8_t  read_only;
+    uint32_t base;
+    uint32_t sector_size;
+    uint32_t cylinders;
+    uint32_t heads;
+    uint32_t spt;
+    uint32_t vhd_blocksize;
+    uint64_t size_bytes;
+} hdd_image_info_t;
 
 extern void     hdd_image_init(void);
 extern int      hdd_image_load(int id);
@@ -228,15 +317,37 @@ extern int      hdd_image_zero_ex(uint8_t id, uint32_t sector, uint32_t count);
 extern uint32_t hdd_image_get_last_sector(uint8_t id);
 extern uint32_t hdd_image_get_pos(uint8_t id);
 extern uint8_t  hdd_image_get_type(uint8_t id);
+extern uint32_t hdd_image_get_sector_size(uint8_t id);
+extern int      hdd_image_is_read_only(uint8_t id);
+extern uint32_t hdd_image_sasi_blocks(uint8_t id, uint32_t bios_spt);
+extern int      hdd_image_sasi_read(uint8_t id, uint32_t lba, uint32_t count, uint32_t bios_spt, uint8_t *buffer);
+extern int      hdd_image_sasi_write(uint8_t id, uint32_t lba, uint32_t count, uint32_t bios_spt, const uint8_t *buffer);
 extern void     hdd_image_unload(uint8_t id, int fn_preserve);
 extern void     hdd_image_close(uint8_t id);
 extern void     hdd_image_sync(uint8_t id);
 extern void     hdd_image_sync_all(void);
 extern void     hdd_image_calc_chs(uint32_t *c, uint32_t *h, uint32_t *s, uint32_t size);
+extern int      hdd_image_header_is_sane(uint8_t type, uint32_t base, uint32_t sector_size, uint32_t cylinders, uint32_t heads, uint32_t spt, uint64_t file_size);
+extern int      hdd_image_probe(const char *path, hdd_image_info_t *info);
+extern int      hdd_image_fix_vhd_timestamp(const char *path);
+extern int      hdd_image_create(hdd_image_create_params_t *params);
+
+/* Sector I/O of a removable drive's slot, implemented in rdisk.c. */
+extern int      rdisk_ata_read(int slot, uint32_t sector, uint32_t count, uint8_t *buffer);
+extern int      rdisk_ata_write(int slot, uint32_t sector, uint32_t count, const uint8_t *buffer);
+extern int      rdisk_ata_zero(int slot, uint32_t sector, uint32_t count);
+extern uint32_t rdisk_ata_last_sector(int slot);
+extern int      rdisk_ata_media_present(int slot);
+extern int      rdisk_ata_write_protected(int slot);
+extern int      rdisk_ata_take_media_change(int slot); /* 1 once after a change */
+extern void     rdisk_ata_lock(int slot, int lock);
+extern int      rdisk_ata_eject(int slot);             /* -1 while locked */
+extern int      rdisk_ata_soft_protect(int slot, uint8_t subcommand); /* -1: unsupported */
 
 extern int image_is_hdi(const char *s);
 extern int image_is_hdx(const char *s, int check_signature);
 extern int image_is_vhd(const char *s, int check_signature);
+extern int image_is_nhd(const char *s, int check_signature);
 
 extern double      hdd_timing_write(hard_disk_t *hdd, uint32_t addr, uint32_t len);
 extern double      hdd_timing_read(hard_disk_t *hdd, uint32_t addr, uint32_t len);
@@ -247,6 +358,12 @@ extern const char *hdd_preset_get_internal_name(int preset);
 extern int         hdd_preset_is_generic(int preset);
 extern uint32_t    hdd_preset_get_rpm(int preset);
 extern int         hdd_preset_get_from_internal_name(char *s);
+extern int         hdd_preset_is_nec_scsi1(int preset);
+extern int         hdd_preset_default_nec_scsi1(void);
+extern int         hdd_scsi_controller_requires_nec_scsi1(const char *controller_internal_name);
+extern int         hdd_preset_allowed_for_scsi_controller(int preset, const char *controller_internal_name);
+extern int         hdd_preset_resolve_for_scsi_controller(int preset, const char *controller_internal_name);
 extern void        hdd_preset_apply(int hdd_id);
+extern void        hdd_preset_apply_for_scsi_controller(int hdd_id, const char *controller_internal_name);
 
 #endif /*EMU_HDD_H*/

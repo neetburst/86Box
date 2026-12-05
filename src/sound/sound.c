@@ -27,6 +27,7 @@
 #include <86box/86box.h>
 #include <86box/cdrom.h>
 #include <86box/device.h>
+#include <86box/machine.h>
 #include <86box/midi.h>
 #include <86box/plat.h>
 #include <86box/thread.h>
@@ -36,22 +37,31 @@
 #include <86box/sound.h>
 #include <86box/fdd_audio.h>
 #include <86box/hdd_audio.h>
+#include <86box/mem.h>
+#include <86box/usb.h>
+#include <86box/automation.h>
+#include <86box/runctl.h>
+#include <86box/ini.h>
+#include <86box/config.h>
 
 typedef struct {
     const device_t *device;
 } SOUND_CARD;
 
 typedef struct {
-    void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv);
-    void *priv;
-} sound_handler_t;
-
-typedef struct {
     void (*put_buffer)(int16_t *buffer, int len, void *priv);
+    void (*put_split)(int16_t *host, int16_t *line, int len, void *priv);
     void *priv;
 } sound_in_handler_t;
 
+typedef struct {
+    void (*mix)(int16_t *buffer, int frames, int rate, void *priv);
+    void *priv;
+} sound_in_source_t;
+
 int  sound_card_current[SOUND_CARD_MAX] = { 0, 0, 0, 0 };
+/* No longer advanced: the sources of the cards carry their own clocks.
+   Only kept as the fallback of components without one. */
 int  sound_pos_global                   = 0;
 static int sound_buf_len                = SOUNDBUFLEN;
 int  music_pos_global                   = 0;
@@ -59,6 +69,15 @@ int  ym2151_pos_global                  = 0;
 int  wavetable_pos_global               = 0;
 int  sound_gain                         = 0;
 char sound_output_device[512]           = { 0 };
+
+static void sound_stream_load_gains(void);
+static void *sound_streams[I_MAX]                = { NULL };
+static unsigned long long sound_stream_buf_sizes[I_MAX] = {
+    0, (MUSICBUFLEN << 1), (WTBUFLEN << 1),     (CD_BUFLEN << 1),
+    0, 0,                  (YM2151BUFLEN << 1), 0
+};
+static int   sound_output_initialized            = 0;
+static int   sound_output_atexit_registered      = 0;
 
 int  midi_freq                          = 44100;
 int  midi_buf_size                      = 4410;
@@ -72,59 +91,33 @@ unsigned long long src_freqs[I_MAX] = {
 #define NUM_YM2151_HANDLERS 16
 #define NUM_WAVETABLE_HANDLERS 16
 #define NUM_SOUND_IN_HANDLERS 16
+#define NUM_SOUND_IN_SOURCES  4
 #define SNDIN_OUTAGE_TICKS 5
 #define SNDIN_REOPEN_TICKS 10
 #define SNDIN_WEDGED_TICKS 500
 #define SNDIN_HEALTHY_TICKS 250
 #define SNDIN_MAX_WEDGE_ATTEMPTS 3
 
-static sound_handler_t sound_handlers[NUM_SOUND_HANDLERS];
-static sound_in_handler_t sound_in_handlers[NUM_SOUND_IN_HANDLERS];
-static sound_handler_t music_handlers[NUM_MUSIC_HANDLERS];
-static sound_handler_t ym2151_handlers[NUM_YM2151_HANDLERS];
-static sound_handler_t wavetable_handlers[NUM_WAVETABLE_HANDLERS];
+static sound_in_handler_t sound_in_handlers[NUM_SOUND_IN_HANDLERS] = { 0 };
+static sound_in_source_t  sound_in_sources[NUM_SOUND_IN_SOURCES]   = { 0 };
+static uint8_t            sound_in_sources_num                     = 0;
 
-static double     cd_audio_volume_lut[256];
+static double     cd_audio_volume_lut[256] = { 0.0 };
 
-static thread_t  *sound_cd_thread_h;
-static event_t   *sound_cd_event;
-static event_t   *sound_cd_start_event;
-static int32_t   *outbuffer;
-static float     *outbuffer_ex;
-static int16_t   *outbuffer_ex_int16;
-static int32_t   *outbuffer_m;
-static float     *outbuffer_m_ex;
-static int16_t   *outbuffer_m_ex_int16;
-static int32_t   *outbuffer_y;
-static float     *outbuffer_y_ex;
-static int16_t   *outbuffer_y_ex_int16;
-static int32_t   *outbuffer_w;
-static float     *outbuffer_w_ex;
-static int16_t   *outbuffer_w_ex_int16;
-static uint8_t    sound_handlers_num;
-static uint8_t    sound_in_handlers_num;
-static uint8_t    sound_in_started_input;
-static uint8_t    music_handlers_num;
-static uint8_t    ym2151_handlers_num;
-static uint8_t    wavetable_handlers_num;
-static pc_timer_t cd_poll_timer;
-static uint64_t   cd_poll_latch;
-static pc_timer_t midi_poll_timer;
-static uint64_t   midi_poll_latch;
-static pc_timer_t sound_poll_timer;
-static uint64_t   sound_poll_latch;
-static pc_timer_t music_poll_timer;
-static uint64_t   music_poll_latch;
-static pc_timer_t ym2151_poll_timer;
-static uint64_t   ym2151_poll_latch;
-static pc_timer_t wavetable_poll_timer;
-static uint64_t   wavetable_poll_latch;
+static thread_t  *sound_cd_thread_h = NULL;
+static event_t   *sound_cd_event = NULL;
+static event_t   *sound_cd_start_event = NULL;
+static uint8_t    sound_in_handlers_num = 0;
+static uint8_t    sound_in_started_input = 0;
+static pc_timer_t cd_poll_timer = { 0 };
+static uint64_t   cd_poll_latch = 0ULL;
+static pc_timer_t sound_in_poll_timer = { 0 };
+static uint64_t   sound_in_poll_latch = 0ULL;
+static pc_timer_t midi_poll_timer = { 0 };
+static uint64_t   midi_poll_latch = 0ULL;
 
 static int16_t      cd_buffer[CDROM_NUM][CD_BUFLEN * 2];
-static float        cd_out_buffer[CD_BUFLEN * 2];
 static int16_t      cd_out_buffer_int16[CD_BUFLEN * 2];
-static unsigned int cd_vol_l;
-static unsigned int cd_vol_r;
 static volatile int cdaudioon        = 0;
 static int          cd_thread_enable = 0;
 
@@ -134,19 +127,45 @@ static int sound_in_had_data = 0;
 static int sound_in_recover_attempts = 0;
 static int sound_in_good_ticks = 0;
 static int sound_in_wedge_attempts = 0;
-static int16_t      sound_input_buffer[SOUNDBUFLEN * 2];
+static int16_t      sound_input_buffer[SOUNDBUFLEN * 2];      /* the host's input */
+static int16_t      sound_input_line_buffer[SOUNDBUFLEN * 2]; /* the cabled devices */
+static int16_t      sound_input_mix_buffer[SOUNDBUFLEN * 2];  /* both, for one-input cards */
+/* The line in as the cards' output mixers hear it: what the cabled devices
+   gave, kept for the monitors (sound_line_monitor_add) to play at their own
+   rate. Pulled once, with the record path's line in, so that the devices are
+   only asked for their audio once. */
+#define LINE_RING_FRAMES 16384
+static int16_t      sound_line_ring[LINE_RING_FRAMES * 2];
+static uint64_t     sound_line_wr           = 0; /* frames written */
+static int          sound_line_rate         = 0; /* the rate of those frames */
+static uint32_t     sound_line_epoch        = 0; /* bumped when the rate changes */
+static int          sound_line_monitors_num = 0;
 
-static thread_t     *sound_fdd_thread_h;
-static event_t      *sound_fdd_event;
-static event_t      *sound_fdd_start_event;
+typedef struct sound_line_monitor_t {
+    void *src;
+    void (*gain)(void *priv, double *l, double *r);
+    void *priv;
+
+    uint64_t pos;  /* the next ring frame */
+    uint32_t epoch;
+    uint32_t frac; /* 16.16, between prev and the frame at pos */
+    int16_t  prev[2];
+    int      joined;
+} sound_line_monitor_t;
+
+static double       sound_in_tone_hz    = 0.0; /* test tone instead of the host's input */
+static double       sound_in_tone_phase = 0.0;
+static double       sound_in_tone_amp   = 16384.0;
+
+static thread_t     *sound_fdd_thread_h = NULL;
+static event_t      *sound_fdd_event = NULL;
+static event_t      *sound_fdd_start_event = NULL;
 static volatile int fddaudioon = 0;
-static int          fdd_thread_enable = 0;
 
-static thread_t     *sound_hdd_thread_h;
-static event_t      *sound_hdd_event;
-static event_t      *sound_hdd_start_event;
+static thread_t     *sound_hdd_thread_h = NULL;
+static event_t      *sound_hdd_event = NULL;
+static event_t      *sound_hdd_start_event = NULL;
 static volatile int hddaudioon = 0;
-static int          hdd_thread_enable = 0;
 
 static void (*filter_cd_audio)(int channel, double *buffer, void *priv) = NULL;
 static void *filter_cd_audio_p                                          = NULL;
@@ -168,6 +187,7 @@ static const SOUND_CARD sound_cards[] = {
     { &ess_488_device               },
     { &ess_1488_device              },
     { &imfc_device                  },
+    { &ibm_speech_device            },
     { &ssi2001_device               },
     { &thunderboard_device          },
     { &mmb_device                   },
@@ -203,6 +223,7 @@ static const SOUND_CARD sound_cards[] = {
     { &cs4232_device                },
     { &cs4235_device                },
     { &cs4236b_device               },
+    { &sscape_device                },
     { &ess_688_device               },
     { &ess_ess0100_pnp_device       },
     { &ess_ess0968_pnp_688_device   },
@@ -226,7 +247,9 @@ static const SOUND_CARD sound_cards[] = {
     { &pas16_device                 },
     { &pas16d_device                },
     { &jazz16_device                },
+    { &soundman_wave_device         },
     { &mirosound_pcm10_device       },
+    { &mozart_device                },
     { &opti_82c930_device           },
     { &opti_82c931_device           },
     { &sb_16_device                 },
@@ -249,9 +272,15 @@ static const SOUND_CARD sound_cards[] = {
     { &ymf701_device                },
     { &ymf718_device                },
     { &ymf719_device                },
+    /* C-BUS */
+    { &pc98_26k_device              },
+    { &pc98_86_device               },
+    { &pc98_speakboard_device       },
+    { &pc98_sparkboard_device       },
     /* MCA */
     { &adlib_mca_device             },
     { &ess_chipchat_16_mca_device   },
+    { &acpa_mca_device              },
     { &ncr_business_audio_device    },
     { &sb_mcv_device                },
     { &sb_pro_mcv_device            },
@@ -259,19 +288,23 @@ static const SOUND_CARD sound_cards[] = {
     { &ess_soundpiper_16_mca_device },
     { &ess_soundpiper_32_mca_device },
     /* PCI */
+    { &vortex2_device               },
     { &cmi8338_device               },
     { &cmi8738_device               },
-    { &es1373_device                },
-    { &ct5880_device                },
     { &es1370_device                },
     { &es1371_device                },
     { &ess_solo1_device             },
+    { &sb_awe64d_device             },
+    { &es1373_device                },
+    { &ct5880_device                },
     /* AC97 */
     { &ad1881_device                },
     { &cs4297a_device               },
 #ifdef USE_SOFTMODEM
     { &si3036_device                },
 #endif
+    /* USB */
+    { &usb_speaker_device           },
     { NULL                          }
     // clang-format on
 };
@@ -353,20 +386,10 @@ sound_card_init(void)
             device_add_inst(sound_cards[sound_card_current[i]].device, i + 1);
 }
 
-void
-sound_set_cd_volume(unsigned int vol_l, unsigned int vol_r)
-{
-    cd_vol_l = vol_l;
-    cd_vol_r = vol_r;
-}
-
 static void
 sound_cd_clean_buffers(void)
 {
-    if (sound_is_float)
-        memset(cd_out_buffer, 0, (CD_BUFLEN * 2) * sizeof(float));
-    else
-        memset(cd_out_buffer_int16, 0, (CD_BUFLEN * 2) * sizeof(int16_t));
+    memset(cd_out_buffer_int16, 0, (CD_BUFLEN * 2) * sizeof(int16_t));
 }
 
 static void
@@ -458,125 +481,27 @@ sound_cd_thread(UNUSED(void *param))
                                         filter_cd_audio_p);
                     }
 
-                    if (sound_is_float) {
-                        cd_out_buffer[c] += (float) (cd_buffer_temp[0] / 32768.0);
-                        cd_out_buffer[c + 1] += (float) (cd_buffer_temp[1] / 32768.0);
-                    } else {
-                        if (cd_buffer_temp[0] > 32767.0)
-                            temp_buffer[0] = 32767;
-                        else if (cd_buffer_temp[0] < -32768.0)
-                            temp_buffer[0] = -32768;
-                        else
-                            temp_buffer[0] = (int16_t) trunc(cd_buffer_temp[0]);
+                    if (cd_buffer_temp[0] > 32767.0)
+                        temp_buffer[0] = 32767;
+                    else if (cd_buffer_temp[0] < -32768.0)
+                        temp_buffer[0] = -32768;
+                    else
+                        temp_buffer[0] = (int16_t) trunc(cd_buffer_temp[0]);
 
-                        if (cd_buffer_temp[1] > 32767.0)
-                            temp_buffer[1] = 32767;
-                        else if (cd_buffer_temp[1] < -32768.0)
-                            temp_buffer[1] = -32768;
-                        else
-                            temp_buffer[1] = (int16_t) trunc(cd_buffer_temp[1]);
+                    if (cd_buffer_temp[1] > 32767.0)
+                        temp_buffer[1] = 32767;
+                    else if (cd_buffer_temp[1] < -32768.0)
+                        temp_buffer[1] = -32768;
+                    else
+                        temp_buffer[1] = (int16_t) trunc(cd_buffer_temp[1]);
 
-                        cd_out_buffer_int16[c]     = (int16_t) (cd_out_buffer_int16[c] + temp_buffer[0]);
-                        cd_out_buffer_int16[c + 1] = (int16_t) (cd_out_buffer_int16[c + 1] + temp_buffer[1]);
-                    }
+                    cd_out_buffer_int16[c]     = (int16_t) (cd_out_buffer_int16[c] + temp_buffer[0]);
+                    cd_out_buffer_int16[c + 1] = (int16_t) (cd_out_buffer_int16[c + 1] + temp_buffer[1]);
                 }
             }
         }
 
-        if (sound_is_float)
-            givealbuffer_cd(cd_out_buffer);
-        else
-            givealbuffer_cd(cd_out_buffer_int16);
-    }
-}
-
-static void
-sound_realloc_buffers(void)
-{
-    if (outbuffer_ex != NULL) {
-        free(outbuffer_ex);
-        outbuffer_ex = NULL;
-    }
-
-    if (outbuffer_ex_int16 != NULL) {
-        free(outbuffer_ex_int16);
-        outbuffer_ex_int16 = NULL;
-    }
-
-    const int buf_len = sound_sample_rate / 50;
-
-    if (sound_is_float) {
-        outbuffer_ex = calloc(buf_len * 2, sizeof(float));
-        memset(outbuffer_ex, 0x00, buf_len * 2 * sizeof(float));
-    } else {
-        outbuffer_ex_int16 = calloc(buf_len * 2, sizeof(int16_t));
-        memset(outbuffer_ex_int16, 0x00, buf_len * 2 * sizeof(int16_t));
-    }
-}
-
-static void
-music_realloc_buffers(void)
-{
-    if (outbuffer_m_ex != NULL) {
-        free(outbuffer_m_ex);
-        outbuffer_m_ex = NULL;
-    }
-
-    if (outbuffer_m_ex_int16 != NULL) {
-        free(outbuffer_m_ex_int16);
-        outbuffer_m_ex_int16 = NULL;
-    }
-
-    if (sound_is_float) {
-        outbuffer_m_ex = calloc(MUSICBUFLEN * 2, sizeof(float));
-        memset(outbuffer_m_ex, 0x00, MUSICBUFLEN * 2 * sizeof(float));
-    } else {
-        outbuffer_m_ex_int16 = calloc(MUSICBUFLEN * 2, sizeof(int16_t));
-        memset(outbuffer_m_ex_int16, 0x00, MUSICBUFLEN * 2 * sizeof(int16_t));
-    }
-}
-
-static void
-ym2151_realloc_buffers(void)
-{
-    if (outbuffer_y_ex != NULL) {
-        free(outbuffer_y_ex);
-        outbuffer_y_ex = NULL;
-    }
-
-    if (outbuffer_y_ex_int16 != NULL) {
-        free(outbuffer_y_ex_int16);
-        outbuffer_y_ex_int16 = NULL;
-    }
-
-    if (sound_is_float) {
-        outbuffer_y_ex = calloc(YM2151BUFLEN * 2, sizeof(float));
-        memset(outbuffer_y_ex, 0x00, YM2151BUFLEN * 2 * sizeof(float));
-    } else {
-        outbuffer_y_ex_int16 = calloc(YM2151BUFLEN * 2, sizeof(int16_t));
-        memset(outbuffer_y_ex_int16, 0x00, YM2151BUFLEN * 2 * sizeof(int16_t));
-    }
-}
-
-static void
-wavetable_realloc_buffers(void)
-{
-    if (outbuffer_w_ex != NULL) {
-        free(outbuffer_w_ex);
-        outbuffer_w_ex = NULL;
-    }
-
-    if (outbuffer_w_ex_int16 != NULL) {
-        free(outbuffer_w_ex_int16);
-        outbuffer_w_ex_int16 = NULL;
-    }
-
-    if (sound_is_float) {
-        outbuffer_w_ex = calloc(WTBUFLEN * 2, sizeof(float));
-        memset(outbuffer_w_ex, 0x00, WTBUFLEN * 2 * sizeof(float));
-    } else {
-        outbuffer_w_ex_int16 = calloc(WTBUFLEN * 2, sizeof(int16_t));
-        memset(outbuffer_w_ex_int16, 0x00, WTBUFLEN * 2 * sizeof(int16_t));
+        givealbuffer_cd(cd_out_buffer_int16);
     }
 }
 
@@ -584,36 +509,6 @@ void
 sound_init(void)
 {
     int available_cdrom_drives = 0;
-
-    outbuffer_ex       = NULL;
-    outbuffer_ex_int16 = NULL;
-
-    outbuffer_m_ex       = NULL;
-    outbuffer_m_ex_int16 = NULL;
-
-    outbuffer_y_ex       = NULL;
-    outbuffer_y_ex_int16 = NULL;
-
-    outbuffer_w_ex       = NULL;
-    outbuffer_w_ex_int16 = NULL;
-
-    const int init_buf_len = sound_sample_rate / 50;
-
-    outbuffer = NULL;
-    outbuffer = calloc(init_buf_len * 2, sizeof(int32_t));
-    memset(outbuffer, 0x00, init_buf_len * 2 * sizeof(int32_t));
-
-    outbuffer_m = NULL;
-    outbuffer_m = calloc(MUSICBUFLEN * 2, sizeof(int32_t));
-    memset(outbuffer_m, 0x00, MUSICBUFLEN * 2 * sizeof(int32_t));
-
-    outbuffer_y = NULL;
-    outbuffer_y = calloc(YM2151BUFLEN * 2, sizeof(int32_t));
-    memset(outbuffer_y, 0x00, YM2151BUFLEN * 2 * sizeof(int32_t));
-
-    outbuffer_w = NULL;
-    outbuffer_w = calloc(WTBUFLEN * 2, sizeof(int32_t));
-    memset(outbuffer_w, 0x00, WTBUFLEN * 2 * sizeof(int32_t));
 
     for (uint16_t i = 0; i < 256; i++) {
         double di = (double) i;
@@ -652,55 +547,226 @@ sound_init(void)
 }
 
 void
-sound_add_handler(void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv), void *priv)
+al_set_midi(const int freq, const int buf_size)
 {
-    if (sound_handlers_num >= NUM_SOUND_HANDLERS) {
-        sound_log("sound_add_handler: handler table full, dropping registration\n");
+    midi_freq     = freq;
+    midi_buf_size = buf_size;
+}
+
+/* Opens the backend and one source per stream. */
+
+void
+sound_output_init(void)
+{
+    int init_midi = 0;
+
+    if (sound_output_initialized)
         return;
+
+    sound_backend_init();
+
+    if (!sound_output_atexit_registered) {
+        atexit(sound_output_close);
+        sound_output_atexit_registered = 1;
     }
 
-    sound_handlers[sound_handlers_num].get_buffer = get_buffer;
-    sound_handlers[sound_handlers_num].priv       = priv;
-    sound_handlers_num++;
+    const char *mdn = midi_out_device_get_internal_name(midi_output_device_current);
+    if ((strcmp(mdn, "none") != 0) && (strcmp(mdn, SYSTEM_MIDI_INTERNAL_NAME) != 0))
+        init_midi = 1; /* If the device is neither none, nor system MIDI, initialize the
+                          MIDI buffer and source, otherwise, do not. */
+
+    const int pcm_buf_len = sound_sample_rate / 50;
+
+    sound_stream_buf_sizes[I_NORMAL] = sound_stream_buf_sizes[I_FDD] = sound_stream_buf_sizes[I_HDD] = (pcm_buf_len << 1);
+    src_freqs[I_NORMAL] = src_freqs[I_FDD] = src_freqs[I_HDD] = sound_sample_rate;
+
+    if (init_midi) {
+        sound_stream_buf_sizes[I_MIDI] = midi_buf_size;
+        src_freqs[I_MIDI]              = midi_freq;
+    }
+
+    /* Streams: 0=main, 1=music, 2=wt, 3=cd, 4=fdd, 5=hdd, 6=ym2151, 7=midi (optional) */
+    const int streams = I_MIDI + !!init_midi;
+
+    for (int i = 0; i < streams; i++) {
+        /* Cards' streams get their sources from the cards. */
+        if ((i == I_NORMAL) || (i == I_MUSIC) || (i == I_WT) || (i == I_YM2151))
+            continue;
+
+        sound_streams[i] = sound_backend_init_source((int) src_freqs[i], (int) sound_stream_buf_sizes[i]);
+    }
+
+
+    sound_stream_load_gains();
+
+    sound_output_initialized = 1;
 }
 
 void
-music_add_handler(void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv), void *priv)
+sound_output_close(void)
 {
-    if (music_handlers_num >= NUM_MUSIC_HANDLERS) {
-        sound_log("music_add_handler: handler table full, dropping registration\n");
+    if (!sound_output_initialized)
         return;
+
+
+    for (int i = 0; i < I_MAX; i++) {
+        void *src = sound_streams[i];
+
+        sound_streams[i] = NULL;
+        if (src != NULL)
+            sound_backend_close_source(src);
     }
 
-    music_handlers[music_handlers_num].get_buffer = get_buffer;
-    music_handlers[music_handlers_num].priv       = priv;
-    music_handlers_num++;
+    sound_backend_close();
+
+    sound_output_initialized = 0;
+}
+
+/* Streams that are fed directly rather than by a card's source have their own
+   gain, which is listed after the sources' in the sound gain dialog. */
+static const struct {
+    uint8_t     stream;
+    const char *key;
+    const char *label;
+} sound_extra_streams[] = {
+    { I_CD,   "stream_cd",   "CD audio"          },
+    { I_FDD,  "stream_fdd",  "Floppy drive audio" },
+    { I_HDD,  "stream_hdd",  "Hard disk audio"    },
+    { I_MIDI, "stream_midi", "MIDI"               }
+};
+
+#define SOUND_EXTRA_COUNT ((int) (sizeof(sound_extra_streams) / sizeof(sound_extra_streams[0])))
+
+static int      sound_stream_gain[I_MAX];
+static int16_t *sound_stream_scratch[I_MAX];
+static int      sound_stream_scratch_len[I_MAX];
+
+static int
+sound_extra_nth(int n)
+{
+    for (int i = 0; i < SOUND_EXTRA_COUNT; i++) {
+        if (sound_streams[sound_extra_streams[i].stream] == NULL)
+            continue;
+        if (n-- == 0)
+            return i;
+    }
+
+    return -1;
+}
+
+int
+sound_stream_extra_count(void)
+{
+    int n = 0;
+
+    for (int i = 0; i < SOUND_EXTRA_COUNT; i++)
+        n += (sound_streams[sound_extra_streams[i].stream] != NULL);
+
+    return n;
+}
+
+const char *
+sound_stream_extra_label(const int n)
+{
+    const int i = sound_extra_nth(n);
+
+    return (i >= 0) ? sound_extra_streams[i].label : "";
+}
+
+int
+sound_stream_extra_get_gain(const int n)
+{
+    const int i = sound_extra_nth(n);
+
+    return (i >= 0) ? sound_stream_gain[sound_extra_streams[i].stream] : 0;
 }
 
 void
-ym2151_add_handler(void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv), void *priv)
+sound_stream_extra_set_gain(const int n, const int gain)
 {
-    if (ym2151_handlers_num >= NUM_YM2151_HANDLERS) {
-        sound_log("ym2151_add_handler: handler table full, dropping registration\n");
-        return;
-    }
+    const int i = sound_extra_nth(n);
 
-    ym2151_handlers[ym2151_handlers_num].get_buffer = get_buffer;
-    ym2151_handlers[ym2151_handlers_num].priv       = priv;
-    ym2151_handlers_num++;
+    if (i >= 0)
+        sound_stream_gain[sound_extra_streams[i].stream] = gain;
 }
 
 void
-wavetable_add_handler(void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv), void *priv)
+sound_stream_extra_save_gains(void)
 {
-    if (wavetable_handlers_num >= NUM_WAVETABLE_HANDLERS) {
-        sound_log("wavetable_add_handler: handler table full, dropping registration\n");
-        return;
-    }
+    for (int i = 0; i < SOUND_EXTRA_COUNT; i++) {
+        const int gain = sound_stream_gain[sound_extra_streams[i].stream];
 
-    wavetable_handlers[wavetable_handlers_num].get_buffer = get_buffer;
-    wavetable_handlers[wavetable_handlers_num].priv       = priv;
-    wavetable_handlers_num++;
+        if (gain != 0)
+            config_set_int("Sound gains", (char *) sound_extra_streams[i].key, gain);
+        else
+            config_delete_var("Sound gains", (char *) sound_extra_streams[i].key);
+    }
+}
+
+static void
+sound_stream_load_gains(void)
+{
+    for (int i = 0; i < SOUND_EXTRA_COUNT; i++)
+        sound_stream_gain[sound_extra_streams[i].stream] = config_get_int("Sound gains", (char *) sound_extra_streams[i].key, 0);
+}
+
+void
+sound_give(const void *buf, const uint8_t src, const int size)
+{
+    automation_audio(src, buf, size);
+
+    if ((src < I_MAX) && (sound_streams[src] != NULL) && (runctl_mode() != RUN_MODE_FAST)) {
+        const int gain = sound_stream_gain[src];
+
+        if (gain != 0) {
+            /* Each of these streams is fed from a single thread. */
+            if (sound_stream_scratch_len[src] < size) {
+                free(sound_stream_scratch[src]);
+                sound_stream_scratch[src]     = (int16_t *) malloc(size * sizeof(int16_t));
+                sound_stream_scratch_len[src] = (sound_stream_scratch[src] != NULL) ? size : 0;
+            }
+
+            if (sound_stream_scratch[src] != NULL) {
+                const double   factor = pow(10.0, (double) gain / 20.0);
+                const int16_t *in     = (const int16_t *) buf;
+
+                for (int c = 0; c < size; c++) {
+                    double v = (double) in[c] * factor;
+
+                    sound_stream_scratch[src][c] = (int16_t) ((v > 32767.0) ? 32767.0 : ((v < -32768.0) ? -32768.0 : v));
+                }
+
+                sound_backend_give_buffer(sound_streams[src], sound_stream_scratch[src], size, 0);
+                return;
+            }
+        }
+
+        sound_backend_give_buffer(sound_streams[src], buf, size, 0);
+    }
+}
+
+/* Frames a stream has ticked since its last block: the start of its next
+   block that is already in the past. 0 for streams fed by their own threads. */
+int
+sound_pending_frames(const uint8_t src)
+{
+    return sound_source_class_pending(src);
+}
+
+/* The sample rate a stream is generated at. */
+int
+sound_stream_rate(const uint8_t src)
+{
+    switch (src) {
+        case I_NORMAL:
+        case I_FDD:
+        case I_HDD:
+            return sound_sample_rate;
+        case I_MIDI:
+            return src_freqs[I_MIDI] ? (int) src_freqs[I_MIDI] : midi_freq;
+        default:
+            return (int) src_freqs[src];
+    }
 }
 
 void
@@ -712,8 +778,200 @@ sound_in_add_handler(void (*put_buffer)(int16_t *buffer, int len, void *priv), v
     }
 
     sound_in_handlers[sound_in_handlers_num].put_buffer = put_buffer;
+    sound_in_handlers[sound_in_handlers_num].put_split  = NULL;
     sound_in_handlers[sound_in_handlers_num].priv        = priv;
     sound_in_handlers_num++;
+}
+
+void
+sound_in_add_split_handler(void (*put_split)(int16_t *host, int16_t *line, int len, void *priv), void *priv)
+{
+    if (sound_in_handlers_num >= NUM_SOUND_IN_HANDLERS) {
+        sound_log("sound_in_add_split_handler: handler table full, dropping registration\n");
+        return;
+    }
+
+    sound_in_handlers[sound_in_handlers_num].put_buffer = NULL;
+    sound_in_handlers[sound_in_handlers_num].put_split  = put_split;
+    sound_in_handlers[sound_in_handlers_num].priv        = priv;
+    sound_in_handlers_num++;
+}
+
+void
+sound_in_remove_handler(void (*put_buffer)(int16_t *buffer, int len, void *priv), void *priv)
+{
+    for (uint8_t c = 0; c < sound_in_handlers_num; c++) {
+        if ((sound_in_handlers[c].put_split == NULL) && (sound_in_handlers[c].put_buffer == put_buffer)
+            && (sound_in_handlers[c].priv == priv)) {
+            for (uint8_t i = c; i + 1 < sound_in_handlers_num; i++)
+                sound_in_handlers[i] = sound_in_handlers[i + 1];
+            sound_in_handlers_num--;
+            memset(&sound_in_handlers[sound_in_handlers_num], 0,
+                   sizeof(sound_in_handlers[sound_in_handlers_num]));
+            return;
+        }
+    }
+}
+
+void
+sound_in_remove_split_handler(void (*put_split)(int16_t *host, int16_t *line, int len, void *priv), void *priv)
+{
+    for (uint8_t c = 0; c < sound_in_handlers_num; c++) {
+        if ((sound_in_handlers[c].put_split == put_split) && (sound_in_handlers[c].priv == priv)) {
+            for (uint8_t i = c; (i + 1) < sound_in_handlers_num; i++)
+                sound_in_handlers[i] = sound_in_handlers[i + 1];
+            sound_in_handlers_num--;
+            memset(&sound_in_handlers[sound_in_handlers_num], 0, sizeof(sound_in_handlers[sound_in_handlers_num]));
+            return;
+        }
+    }
+}
+
+void
+sound_in_add_source(void (*mix)(int16_t *buffer, int frames, int rate, void *priv), void *priv)
+{
+    if (!mix || (sound_in_sources_num >= NUM_SOUND_IN_SOURCES)) {
+        sound_log("sound_in_add_source: source table full, dropping registration\n");
+        return;
+    }
+
+    sound_in_sources[sound_in_sources_num].mix  = mix;
+    sound_in_sources[sound_in_sources_num].priv = priv;
+    sound_in_sources_num++;
+}
+
+void
+sound_in_remove_source(void (*mix)(int16_t *buffer, int frames, int rate, void *priv), void *priv)
+{
+    for (uint8_t c = 0; c < sound_in_sources_num; c++) {
+        if ((sound_in_sources[c].mix == mix) && (sound_in_sources[c].priv == priv)) {
+            for (uint8_t i = c; (i + 1) < sound_in_sources_num; i++)
+                sound_in_sources[i] = sound_in_sources[i + 1];
+            sound_in_sources_num--;
+            memset(&sound_in_sources[sound_in_sources_num], 0, sizeof(sound_in_sources[sound_in_sources_num]));
+            return;
+        }
+    }
+}
+
+static void
+sound_line_push(const int16_t *buf, const size_t frames, const int rate)
+{
+    if (rate != sound_line_rate) {
+        sound_line_rate = rate;
+        sound_line_epoch++;
+    }
+
+    for (size_t f = 0; f < frames; f++) {
+        const size_t i = (size_t) (sound_line_wr % LINE_RING_FRAMES);
+
+        sound_line_ring[i * 2]     = buf[f * 2];
+        sound_line_ring[i * 2 + 1] = buf[f * 2 + 1];
+        sound_line_wr++;
+    }
+}
+
+/* A monitor's block: the line in at the source's rate, through the card's
+   line volume. The monitor stays a tick or two behind what has come in; it
+   joins again when the input runs ahead or dry (the input is pulled in
+   blocks, at the rate the host's input comes in when there is one). */
+static void
+sound_line_monitor_get_buffer(int32_t *buffer, const uint16_t len, void *priv)
+{
+    sound_line_monitor_t *mon  = (sound_line_monitor_t *) priv;
+    const int             rate = sound_source_get_rate(mon->src);
+    double                gl   = 0.0;
+    double                gr   = 0.0;
+
+    if (!sound_in_sources_num || (sound_line_rate <= 0) || (rate <= 0) || !len) {
+        mon->joined = 0;
+        return;
+    }
+
+    const uint64_t tick   = (uint64_t) (sound_line_rate / 50);
+    const uint32_t step   = (uint32_t) (((uint64_t) sound_line_rate << 16) / (uint64_t) rate);
+    uint64_t       needed = ((uint64_t) mon->frac + ((uint64_t) step * len)) >> 16;
+
+    if (!mon->joined || (mon->epoch != sound_line_epoch) || (sound_line_wr < (mon->pos + needed)) ||
+        ((sound_line_wr - mon->pos) > (needed + (tick * 3)))) {
+        mon->frac    = 0;
+        mon->prev[0] = mon->prev[1] = 0;
+        needed       = ((uint64_t) step * len) >> 16;
+        if (sound_line_wr < (needed + tick)) {
+            mon->joined = 0;
+            return;
+        }
+        mon->pos    = sound_line_wr - needed - tick;
+        mon->epoch  = sound_line_epoch;
+        mon->joined = 1;
+    }
+
+    mon->gain(mon->priv, &gl, &gr);
+
+    /* Linear interpolation; frame 0 is the last one of the previous block. */
+    uint32_t pos = mon->frac;
+    for (uint16_t f = 0; f < len; f++) {
+        pos += step;
+
+        uint64_t idx = pos >> 16;
+        if (idx > needed)
+            idx = needed;
+
+        const uint32_t frac = idx ? (pos & 0xffff) : 0;
+        const int16_t *a    = (idx > 1) ? &sound_line_ring[((mon->pos + idx - 2) % LINE_RING_FRAMES) * 2] : mon->prev;
+        const int16_t *b    = idx ? &sound_line_ring[((mon->pos + idx - 1) % LINE_RING_FRAMES) * 2] : mon->prev;
+        const double l = a[0] + ((double) (b[0] - a[0]) * frac) / 65536.0;
+        const double r = a[1] + ((double) (b[1] - a[1]) * frac) / 65536.0;
+
+        buffer[f * 2] += (int32_t) (l * gl);
+        buffer[f * 2 + 1] += (int32_t) (r * gr);
+    }
+
+    if (needed) {
+        const int16_t *last = &sound_line_ring[((mon->pos + needed - 1) % LINE_RING_FRAMES) * 2];
+
+        mon->prev[0] = last[0];
+        mon->prev[1] = last[1];
+    }
+    mon->frac = pos - (uint32_t) (needed << 16);
+    mon->pos += needed;
+}
+
+void *
+sound_line_monitor_add(void (*gain)(void *priv, double *l, double *r), void *priv)
+{
+    sound_line_monitor_t *mon = (sound_line_monitor_t *) calloc(1, sizeof(sound_line_monitor_t));
+
+    if ((mon == NULL) || (gain == NULL)) {
+        free(mon);
+        return NULL;
+    }
+
+    mon->gain = gain;
+    mon->priv = priv;
+    mon->src  = sound_source_add_stream(I_NORMAL, sound_line_monitor_get_buffer, mon);
+    if (mon->src == NULL) {
+        free(mon);
+        return NULL;
+    }
+    sound_source_set_label(mon->src, "Line In");
+    sound_line_monitors_num++;
+
+    return mon;
+}
+
+void
+sound_line_monitor_remove(void *priv)
+{
+    sound_line_monitor_t *mon = (sound_line_monitor_t *) priv;
+
+    if (mon == NULL)
+        return;
+
+    sound_source_remove(mon->src);
+    if (sound_line_monitors_num > 0)
+        sound_line_monitors_num--;
+    free(mon);
 }
 
 void
@@ -722,11 +980,11 @@ sound_in_start_input(void)
     const uint8_t old = sound_in_started_input;
 
     if (!old)
-        al_capture_open();
+        sound_backend_input_open();
 
     sound_in_started_input++;
-    if (!old && al_capture_available())
-        al_capture_start();
+    if (!old && sound_backend_input_available())
+        sound_backend_input_start();
 }
 
 
@@ -735,9 +993,9 @@ sound_capture_suspend(void)
 {
     const int was_capturing = (sound_in_started_input > 0);
 
-    if (al_capture_available())
-        al_capture_stop();
-    al_capture_close();
+    if (sound_backend_input_available())
+        sound_backend_input_stop();
+    sound_backend_input_close();
 
     return was_capturing;
 }
@@ -747,9 +1005,9 @@ sound_capture_resume(const int was_capturing)
 {
     if (was_capturing && sound_input_enabled) {
         sound_in_had_data = 0;
-        al_capture_open();
-        if (al_capture_available())
-            al_capture_start();
+        sound_backend_input_open();
+        if (sound_backend_input_available())
+            sound_backend_input_start();
         else
             /* recovery retry on next tick */
             sound_in_reopen_ticks = SNDIN_REOPEN_TICKS;
@@ -759,8 +1017,14 @@ sound_capture_resume(const int was_capturing)
 void
 sound_reopen_input(void)
 {
-    /* al_capture_open()/al_capture_close() mutex-guarded in sound_poll()*/
+    /* sound_backend_input_open()/sound_backend_input_close() mutex-guarded in sound_poll()*/
     sound_capture_resume(sound_capture_suspend());
+}
+
+int
+sound_output_is_open(void)
+{
+    return sound_output_initialized;
 }
 
 void
@@ -768,10 +1032,21 @@ sound_reopen_output(void)
 {
     const int was_capturing = sound_capture_suspend();
 
-    closeal();
-    inital();
+    sound_output_close();
+    sound_output_init();
 
     sound_capture_resume(was_capturing);
+}
+
+/* replace the host's input with a sine of the given frequency and
+   level (dB below full scale, both channels); 0 Hz gives the host's input
+   back. */
+void
+sound_in_set_test_tone(double hz, double dbfs)
+{
+    sound_in_tone_hz    = (isfinite(hz) && (hz > 0.0)) ? hz : 0.0;
+    sound_in_tone_amp   = 32767.0 * pow(10.0, ((dbfs < 0.0) ? dbfs : 0.0) / 20.0);
+    sound_in_tone_phase = 0.0;
 }
 
 void
@@ -781,8 +1056,8 @@ sound_in_stop_input(void)
 
     if (sound_in_started_input)
         sound_in_started_input--;
-    if (old && !sound_in_started_input && al_capture_available())
-        al_capture_stop();
+    if (old && !sound_in_started_input && sound_backend_input_available())
+        sound_backend_input_stop();
 }
 
 void
@@ -828,27 +1103,29 @@ midi_poll_ex(UNUSED(void *priv))
     midi_poll();
 }
 
-void
-sound_poll(UNUSED(void *priv))
+/* Delay from a timer's current timestamp to a tick halfway between two sound
+   poll ticks, between half and one and a half output samples away. Timers due
+   on the same integer timestamp swap order every time they are re-armed, so a
+   timer running at the output rate in step with the sound poll timer makes its
+   card write two samples, then none. Returns latch if there is no such source. */
+uint64_t
+sound_poll_offset_delay(pc_timer_t *timer, uint64_t latch)
 {
-    const uint8_t handler_count = (sound_handlers_num < NUM_SOUND_HANDLERS) ? sound_handlers_num : NUM_SOUND_HANDLERS;
+    return sound_source_offset_delay(timer, latch);
+}
 
-    timer_advance_u64(&sound_poll_timer, sound_poll_latch);
+void
+sound_in_poll(UNUSED(void *priv))
+{
+    timer_advance_u64(&sound_in_poll_timer, sound_in_poll_latch * (uint64_t) sound_buf_len);
 
-    sound_pos_global++;
-    if (sound_pos_global == sound_buf_len) {
-        memset(outbuffer, 0x00, sound_buf_len * 2 * sizeof(int32_t));
-
-        for (uint8_t c = 0; c < handler_count; c++)
-            if (sound_handlers[c].get_buffer != NULL)
-                sound_handlers[c].get_buffer(outbuffer, sound_buf_len, sound_handlers[c].priv);
-
+    {
         if (sound_in_started_input) {
             size_t in_len = (size_t) SOUNDBUFLEN;
 
             /* recover a failed device capture */
             if (sound_input_enabled) {
-                const int dead = !al_capture_available();
+                const int dead = !sound_backend_input_available();
                 const int wedged = !dead && sound_in_had_data
                                 && (sound_in_wedge_attempts < SNDIN_MAX_WEDGE_ATTEMPTS)
                                 && (sound_in_empty_reads >= SNDIN_WEDGED_TICKS);
@@ -866,13 +1143,13 @@ sound_poll(UNUSED(void *priv))
 
                         if (wedged) {
                             sound_in_wedge_attempts++;
-                            al_capture_stop();
-                            al_capture_close();
+                            sound_backend_input_stop();
+                            sound_backend_input_close();
                         }
 
-                        al_capture_open();
-                        if (al_capture_available())
-                            al_capture_start();
+                        sound_backend_input_open();
+                        if (sound_backend_input_available())
+                            sound_backend_input_start();
                     }
                 } else {
                     sound_in_reopen_ticks = 0;
@@ -880,14 +1157,14 @@ sound_poll(UNUSED(void *priv))
             }
 
             /* use SOUND_FREQ when device not open */
-            const int cap_rate = al_capture_get_rate();
+            const int cap_rate = sound_backend_input_get_rate();
             const int fill_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
             size_t    want      = (size_t) fill_rate / 50;
 
             if (want > (size_t) SOUNDBUFLEN)
                 want = (size_t) SOUNDBUFLEN;
 
-            al_capture_get_data(sound_input_buffer, &in_len);
+            sound_backend_input_get_data(sound_input_buffer, &in_len);
 
             if (in_len == 0) {
                 sound_in_empty_reads++;
@@ -909,150 +1186,64 @@ sound_poll(UNUSED(void *priv))
                 }
             }
 
+            /* a test tone in place of the host's input (automation's
+               "audio tone"), at the rate the cards take the input at. */
+            if (sound_in_tone_hz > 0.0) {
+                const double step = (2.0 * M_PI) * (fmod(sound_in_tone_hz, fill_rate) / fill_rate);
+
+                for (size_t f = 0; f < want; f++) {
+                    const int16_t v = (int16_t) (sound_in_tone_amp * sin(sound_in_tone_phase));
+
+                    sound_input_buffer[f * 2]     = v;
+                    sound_input_buffer[f * 2 + 1] = v;
+                    sound_in_tone_phase += step;
+                    if (sound_in_tone_phase >= (2.0 * M_PI))
+                        sound_in_tone_phase -= 2.0 * M_PI;
+                }
+                in_len = want;
+            }
+
+            /* Devices cabled to the line in mix on a bus of their own. Cards
+               that tell their inputs apart take the host's input (the
+               microphone) and that line in separately; the others have one
+               input and take both mixed into it. */
+            if (sound_in_sources_num > 0) {
+                if (in_len < want) {
+                    memset(&sound_input_buffer[in_len * 2], 0x00, (want - in_len) * 2 * sizeof(int16_t));
+                    in_len = want;
+                }
+                memset(sound_input_line_buffer, 0x00, in_len * 2 * sizeof(int16_t));
+                for (uint8_t c = 0; c < sound_in_sources_num; c++)
+                    sound_in_sources[c].mix(sound_input_line_buffer, (int) in_len, fill_rate, sound_in_sources[c].priv);
+                if (sound_line_monitors_num > 0)
+                    sound_line_push(sound_input_line_buffer, in_len, fill_rate);
+                for (size_t c = 0; c < (in_len * 2); c++) {
+                    const int v = sound_input_buffer[c] + sound_input_line_buffer[c];
+
+                    sound_input_mix_buffer[c] = (int16_t) ((v < -32768) ? -32768 : ((v > 32767) ? 32767 : v));
+                }
+            } else if (in_len > 0) {
+                memset(sound_input_line_buffer, 0x00, in_len * 2 * sizeof(int16_t));
+                memcpy(sound_input_mix_buffer, sound_input_buffer, in_len * 2 * sizeof(int16_t));
+            }
+
             if (in_len > 0) {
-                for (uint8_t c = 0; c < sound_in_handlers_num; c++)
-                    if (sound_in_handlers[c].put_buffer != NULL)
-                        sound_in_handlers[c].put_buffer(sound_input_buffer, (int) in_len, sound_in_handlers[c].priv);
+                for (uint8_t c = 0; c < sound_in_handlers_num; c++) {
+                    if (sound_in_handlers[c].put_split != NULL)
+                        sound_in_handlers[c].put_split(sound_input_buffer, sound_input_line_buffer, (int) in_len, sound_in_handlers[c].priv);
+                    else if (sound_in_handlers[c].put_buffer != NULL)
+                        sound_in_handlers[c].put_buffer(sound_input_mix_buffer, (int) in_len, sound_in_handlers[c].priv);
+                }
             }
+        } else if ((sound_in_sources_num > 0) && (sound_line_monitors_num > 0)) {
+            /* Nothing is taking input, but a mixer plays the line in. */
+            const size_t want = (size_t) SOUNDBUFLEN;
+
+            memset(sound_input_line_buffer, 0x00, want * 2 * sizeof(int16_t));
+            for (uint8_t c = 0; c < sound_in_sources_num; c++)
+                sound_in_sources[c].mix(sound_input_line_buffer, (int) want, SOUND_FREQ, sound_in_sources[c].priv);
+            sound_line_push(sound_input_line_buffer, want, SOUND_FREQ);
         }
-
-        for (uint32_t c = 0; c < (uint32_t) (sound_buf_len * 2); c++) {
-            if (sound_is_float)
-                outbuffer_ex[c] = ((float) outbuffer[c]) / (float) 32768.0;
-            else {
-                if (outbuffer[c] > 32767)
-                    outbuffer[c] = 32767;
-                if (outbuffer[c] < -32768)
-                    outbuffer[c] = -32768;
-
-                outbuffer_ex_int16[c] = (int16_t) outbuffer[c];
-            }
-        }
-
-        if (sound_is_float)
-            givealbuffer(outbuffer_ex);
-        else
-            givealbuffer(outbuffer_ex_int16);
-
-        if (fdd_thread_enable) {
-            thread_set_event(sound_fdd_event);
-        }
-
-        if (hdd_thread_enable) {
-            thread_set_event(sound_hdd_event);
-        }
-        sound_pos_global = 0;
-    }
-}
-
-void
-music_poll(UNUSED(void *priv))
-{
-    const uint8_t handler_count = (music_handlers_num < NUM_MUSIC_HANDLERS) ? music_handlers_num : NUM_MUSIC_HANDLERS;
-
-    timer_advance_u64(&music_poll_timer, music_poll_latch);
-
-    music_pos_global++;
-    if (music_pos_global == MUSICBUFLEN) {
-        memset(outbuffer_m, 0x00, MUSICBUFLEN * 2 * sizeof(int32_t));
-
-        for (uint8_t c = 0; c < handler_count; c++)
-            if (music_handlers[c].get_buffer != NULL)
-                music_handlers[c].get_buffer(outbuffer_m, MUSICBUFLEN, music_handlers[c].priv);
-
-        for (uint32_t c = 0; c < MUSICBUFLEN * 2; c++) {
-            if (sound_is_float)
-                outbuffer_m_ex[c] = ((float) outbuffer_m[c]) / (float) 32768.0;
-            else {
-                if (outbuffer_m[c] > 32767)
-                    outbuffer_m[c] = 32767;
-                if (outbuffer_m[c] < -32768)
-                    outbuffer_m[c] = -32768;
-
-                outbuffer_m_ex_int16[c] = (int16_t) outbuffer_m[c];
-            }
-        }
-
-        if (sound_is_float)
-            givealbuffer_music(outbuffer_m_ex);
-        else
-            givealbuffer_music(outbuffer_m_ex_int16);
-
-        music_pos_global = 0;
-    }
-}
-
-void
-ym2151_poll(UNUSED(void *priv))
-{
-    const uint8_t handler_count = (ym2151_handlers_num < NUM_YM2151_HANDLERS) ? ym2151_handlers_num : NUM_YM2151_HANDLERS;
-
-    timer_advance_u64(&ym2151_poll_timer, ym2151_poll_latch);
-
-    ym2151_pos_global++;
-    if (ym2151_pos_global == YM2151BUFLEN) {
-        memset(outbuffer_y, 0x00, YM2151BUFLEN * 2 * sizeof(int32_t));
-
-        for (uint8_t c = 0; c < handler_count; c++)
-            if (ym2151_handlers[c].get_buffer != NULL)
-                ym2151_handlers[c].get_buffer(outbuffer_y, YM2151BUFLEN, ym2151_handlers[c].priv);
-
-        for (uint32_t c = 0; c < YM2151BUFLEN * 2; c++) {
-            if (sound_is_float)
-                outbuffer_y_ex[c] = ((float) outbuffer_y[c]) / (float) 32768.0;
-            else {
-                if (outbuffer_y[c] > 32767)
-                    outbuffer_y[c] = 32767;
-                if (outbuffer_y[c] < -32768)
-                    outbuffer_y[c] = -32768;
-
-                outbuffer_y_ex_int16[c] = (int16_t) outbuffer_y[c];
-            }
-        }
-
-        if (sound_is_float)
-            givealbuffer_ym2151(outbuffer_y_ex);
-        else
-            givealbuffer_ym2151(outbuffer_y_ex_int16);
-
-        ym2151_pos_global = 0;
-    }
-}
-
-void
-wavetable_poll(UNUSED(void *priv))
-{
-    const uint8_t handler_count = (wavetable_handlers_num < NUM_WAVETABLE_HANDLERS) ? wavetable_handlers_num : NUM_WAVETABLE_HANDLERS;
-
-    timer_advance_u64(&wavetable_poll_timer, wavetable_poll_latch);
-
-    wavetable_pos_global++;
-    if (wavetable_pos_global == WTBUFLEN) {
-        memset(outbuffer_w, 0x00, WTBUFLEN * 2 * sizeof(int32_t));
-
-        for (uint8_t c = 0; c < handler_count; c++)
-            if (wavetable_handlers[c].get_buffer != NULL)
-                wavetable_handlers[c].get_buffer(outbuffer_w, WTBUFLEN, wavetable_handlers[c].priv);
-
-        for (uint32_t c = 0; c < WTBUFLEN * 2; c++) {
-            if (sound_is_float)
-                outbuffer_w_ex[c] = ((float) outbuffer_w[c]) / (float) 32768.0;
-            else {
-                if (outbuffer_w[c] > 32767)
-                    outbuffer_w[c] = 32767;
-                if (outbuffer_w[c] < -32768)
-                    outbuffer_w[c] = -32768;
-
-                outbuffer_w_ex_int16[c] = (int16_t) outbuffer_w[c];
-            }
-        }
-
-        if (sound_is_float)
-            givealbuffer_wt(outbuffer_w_ex);
-        else
-            givealbuffer_wt(outbuffer_w_ex_int16);
-
-        wavetable_pos_global = 0;
     }
 }
 
@@ -1065,57 +1256,33 @@ sound_speed_changed(void)
 
     midi_poll_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) FREQ_48000));
 
-    sound_poll_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) sound_sample_rate));
+    sound_in_poll_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) sound_sample_rate));
 
-    music_poll_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) MUSIC_FREQ));
-
-    ym2151_poll_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) YM2151_FREQ));
-
-    wavetable_poll_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / (double) WT_FREQ));
 }
 
 void
 sound_reset(void)
 {
-    sound_realloc_buffers();
+    sound_source_remove_all();
 
-    music_realloc_buffers();
 
-    ym2151_realloc_buffers();
 
-    wavetable_realloc_buffers();
+
 
     midi_out_device_init();
     midi_in_device_init();
 
-    inital();
+    sound_output_init();
 
     memset(&midi_poll_timer, 0x00, sizeof(pc_timer_t));
     timer_add(&midi_poll_timer, midi_poll_ex, NULL, 1);
 
-    memset(&sound_poll_timer, 0x00, sizeof(pc_timer_t));
-    timer_add(&sound_poll_timer, sound_poll, NULL, 1);
-    sound_handlers_num = 0;
-    memset(sound_handlers, 0x00, NUM_SOUND_HANDLERS * sizeof(sound_handler_t));
+    memset(&sound_in_poll_timer, 0x00, sizeof(pc_timer_t));
+    timer_add(&sound_in_poll_timer, sound_in_poll, NULL, 1);
     sound_in_handlers_num = 0;
     sound_in_started_input = 0;
     memset(sound_in_handlers, 0x00, NUM_SOUND_IN_HANDLERS * sizeof(sound_in_handler_t));
-    al_capture_close();
-
-    memset(&music_poll_timer, 0x00, sizeof(pc_timer_t));
-    timer_add(&music_poll_timer, music_poll, NULL, 1);
-    music_handlers_num = 0;
-    memset(music_handlers, 0x00, NUM_MUSIC_HANDLERS * sizeof(sound_handler_t));
-
-    memset(&ym2151_poll_timer, 0x00, sizeof(pc_timer_t));
-    timer_add(&ym2151_poll_timer, ym2151_poll, NULL, 1);
-    ym2151_handlers_num = 0;
-    memset(ym2151_handlers, 0x00, NUM_YM2151_HANDLERS * sizeof(sound_handler_t));
-
-    memset(&wavetable_poll_timer, 0x00, sizeof(pc_timer_t));
-    timer_add(&wavetable_poll_timer, wavetable_poll, NULL, 1);
-    wavetable_handlers_num = 0;
-    memset(wavetable_handlers, 0x00, NUM_WAVETABLE_HANDLERS * sizeof(sound_handler_t));
+    sound_backend_input_close();
 
     filter_cd_audio   = NULL;
     filter_cd_audio_p = NULL;
@@ -1126,8 +1293,6 @@ sound_reset(void)
     filter_midi   = NULL;
     filter_midi_p = NULL;
 
-    sound_set_cd_volume(65535, 65535);
-
     /* Reset the MPU-401 already loaded flag and the chain of input/output handlers. */
     midi_in_handlers_clear();
 }
@@ -1135,7 +1300,7 @@ sound_reset(void)
 void
 sound_card_reset(void)
 {
-    device_add(&speaker_device);
+    device_add(IS_ARCH(machine, MACHINE_PC98) ? &speaker_pc98_device : &speaker_device);
 
     sound_card_init();
 
@@ -1173,6 +1338,9 @@ sound_cd_thread_reset(void)
 {
     int available_cdrom_drives = 0;
 
+    if (cd_poll_timer.callback != NULL)
+        timer_stop(&cd_poll_timer);
+
     for (uint8_t i = 0; i < CDROM_NUM; i++) {
         cdrom_stop(&(cdrom[i]));
 
@@ -1205,17 +1373,38 @@ static void
 sound_fdd_thread(UNUSED(void *param))
 {
     thread_set_event(sound_fdd_start_event);
+    uint32_t start_time      = plat_get_ticks();
+    uint64_t frames_rendered = 0;
+
     while (fddaudioon) {
-        thread_wait_event(sound_fdd_event, -1);
-        thread_reset_event(sound_fdd_event);
+        if (dopause) {
+            thread_wait_event(sound_fdd_event, 50);
+            thread_reset_event(sound_fdd_event);
+            start_time      = plat_get_ticks();
+            frames_rendered = 0;
+            continue;
+        }
+
+        static int16_t fdd_buffer[SOUNDBUFLEN * 2];
+        memset(fdd_buffer, 0, sizeof(fdd_buffer));
+        fdd_audio_callback(fdd_buffer, SOUNDBUFLEN * 2);
+        givealbuffer_fdd(fdd_buffer, SOUNDBUFLEN * 2);
+
+        frames_rendered += SOUNDBUFLEN;
+        uint32_t target_ms = start_time + (uint32_t) ((frames_rendered * 1000ULL) / sound_sample_rate);
+        uint32_t now       = plat_get_ticks();
+        int      wait_ms   = (int) (target_ms - now);
+
+        if (wait_ms > 0) {
+            thread_wait_event(sound_fdd_event, wait_ms);
+            thread_reset_event(sound_fdd_event);
+        } else if (wait_ms < -100) {
+            start_time      = plat_get_ticks();
+            frames_rendered = 0;
+        }
 
         if (!fddaudioon)
             break;
-
-        static float fdd_float_buffer[SOUNDBUFLEN * 2];
-        memset(fdd_float_buffer, 0, sizeof(fdd_float_buffer));
-        fdd_audio_callback((int16_t*)fdd_float_buffer, SOUNDBUFLEN * 2);
-        givealbuffer_fdd(fdd_float_buffer, SOUNDBUFLEN * 2);
     }
 }
 
@@ -1224,7 +1413,6 @@ sound_fdd_thread_init(void)
 {
     if (!fddaudioon) {
         fddaudioon = 1;
-        fdd_thread_enable = 1;
 
         sound_fdd_start_event = thread_create_event();
         sound_fdd_event = thread_create_event();
@@ -1240,7 +1428,6 @@ sound_fdd_thread_end(void)
 {
     if (fddaudioon) {
         fddaudioon = 0;
-        fdd_thread_enable = 0;
 
         thread_set_event(sound_fdd_event);
         thread_wait(sound_fdd_thread_h);
@@ -1263,17 +1450,38 @@ static void
 sound_hdd_thread(UNUSED(void *param))
 {
     thread_set_event(sound_hdd_start_event);
+    uint32_t start_time      = plat_get_ticks();
+    uint64_t frames_rendered = 0;
+
     while (hddaudioon) {
-        thread_wait_event(sound_hdd_event, -1);
-        thread_reset_event(sound_hdd_event);
+        if (dopause) {
+            thread_wait_event(sound_hdd_event, 50);
+            thread_reset_event(sound_hdd_event);
+            start_time      = plat_get_ticks();
+            frames_rendered = 0;
+            continue;
+        }
+
+        static int16_t hdd_buffer[SOUNDBUFLEN * 2];
+        memset(hdd_buffer, 0, sizeof(hdd_buffer));
+        hdd_audio_callback(hdd_buffer, SOUNDBUFLEN * 2);
+        givealbuffer_hdd(hdd_buffer, SOUNDBUFLEN * 2);
+
+        frames_rendered += SOUNDBUFLEN;
+        uint32_t target_ms = start_time + (uint32_t) ((frames_rendered * 1000ULL) / sound_sample_rate);
+        uint32_t now       = plat_get_ticks();
+        int      wait_ms   = (int) (target_ms - now);
+
+        if (wait_ms > 0) {
+            thread_wait_event(sound_hdd_event, wait_ms);
+            thread_reset_event(sound_hdd_event);
+        } else if (wait_ms < -100) {
+            start_time      = plat_get_ticks();
+            frames_rendered = 0;
+        }
 
         if (!hddaudioon)
             break;
-
-        static float hdd_float_buffer[SOUNDBUFLEN * 2];
-        memset(hdd_float_buffer, 0, sizeof(hdd_float_buffer));
-        hdd_audio_callback((int16_t*)hdd_float_buffer, SOUNDBUFLEN * 2);
-        givealbuffer_hdd(hdd_float_buffer, SOUNDBUFLEN * 2);
     }
 }
 
@@ -1282,7 +1490,6 @@ sound_hdd_thread_init(void)
 {
     if (!hddaudioon) {
         hddaudioon = 1;
-        hdd_thread_enable = 1;
         sound_hdd_start_event = thread_create_event();
         sound_hdd_event = thread_create_event();
         sound_hdd_thread_h = thread_create(sound_hdd_thread, NULL);
@@ -1297,7 +1504,6 @@ sound_hdd_thread_end(void)
 {
     if (hddaudioon) {
         hddaudioon = 0;
-        hdd_thread_enable = 0;
         thread_set_event(sound_hdd_event);
         thread_wait(sound_hdd_thread_h);
 
@@ -1317,14 +1523,6 @@ sound_hdd_thread_end(void)
 void
 sound_recalc_timers(void)
 {
-    if (music_handlers_num == 0)
-        timer_disable(&music_poll_timer);
-
-    if (ym2151_handlers_num == 0)
-        timer_disable(&ym2151_poll_timer);
-
-    if (wavetable_handlers_num == 0)
-        timer_disable(&wavetable_poll_timer);
 }
 
 void
@@ -1334,24 +1532,11 @@ sound_close(void)
 
     timer_disable(&midi_poll_timer);
 
-    timer_disable(&sound_poll_timer);
-    sound_handlers_num = 0;
-    memset(sound_handlers, 0x00, NUM_SOUND_HANDLERS * sizeof(sound_handler_t));
+    timer_disable(&sound_in_poll_timer);
+    sound_source_remove_all();
     sound_in_handlers_num = 0;
     sound_in_started_input = 0;
     memset(sound_in_handlers, 0x00, NUM_SOUND_IN_HANDLERS * sizeof(sound_in_handler_t));
-
-    timer_disable(&music_poll_timer);
-    music_handlers_num = 0;
-    memset(music_handlers, 0x00, NUM_MUSIC_HANDLERS * sizeof(sound_handler_t));
-
-    timer_disable(&ym2151_poll_timer);
-    ym2151_handlers_num = 0;
-    memset(ym2151_handlers, 0x00, NUM_YM2151_HANDLERS * sizeof(sound_handler_t));
-
-    timer_disable(&wavetable_poll_timer);
-    wavetable_handlers_num = 0;
-    memset(wavetable_handlers, 0x00, NUM_WAVETABLE_HANDLERS * sizeof(sound_handler_t));
 
     filter_cd_audio   = NULL;
     filter_cd_audio_p = NULL;

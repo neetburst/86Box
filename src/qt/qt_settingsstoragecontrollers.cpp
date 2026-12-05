@@ -73,6 +73,10 @@ SettingsStorageControllers::SettingsStorageControllers(QWidget *parent)
     fdcCurrent[0]         = fdc_current[0];
     cdromInterfaceCurrent = cdrom_interface_current;
 
+    ui->checkBoxIDETurbo->setChecked(ide_turbo > 0);
+
+    ui->checkBoxCassette->setChecked(cassette_enable > 0);
+
     onCurrentMachineChanged(machine);
 }
 
@@ -93,7 +97,8 @@ SettingsStorageControllers::~SettingsStorageControllers()
 int
 SettingsStorageControllers::changed()
 {
-    int has_changed = 0;
+    int has_changed  = 0;
+    int soft_changed = 0;
 
     for (uint8_t i = 0; i < HDC_MAX; ++i) {
         QComboBox *cbox = findChild<QComboBox *>(QString("comboBoxHD%1").arg(i + 1));
@@ -113,7 +118,9 @@ SettingsStorageControllers::changed()
     has_changed |= cdrom_interface_cfg_changed;
     has_changed |= (cassette_enable         != (ui->checkBoxCassette->isChecked() ? 1 : 0));
 
-    return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) : 0;
+    soft_changed |= (ide_turbo != (ui->checkBoxIDETurbo->isChecked() ? 1 : 0));
+
+    return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) : (soft_changed ? SETTINGS_CHANGED : 0);
 }
 
 void
@@ -140,6 +147,9 @@ SettingsStorageControllers::scsiCard(int i) const
 void
 SettingsStorageControllers::save(int soft)
 {
+    ide_turbo = ui->checkBoxIDETurbo->isChecked() ? 1 : 0;
+    ide_turbo_update();
+
     if (soft)
         return;
 
@@ -192,9 +202,9 @@ SettingsStorageControllers::onCurrentMachineChanged(int machineId)
 #endif
 
         if (fdcs[c].available && device_is_valid(fdcs[c].dev, machineId)) {
-            int row = fdcRows.add(fdcs[c].name, c);
+            int row = fdcRows.add(fdcs[c].name, fdcs[c].id);
             scFD->addDevice(nullptr, fdcs[c].name);
-            if (c == fdcCurrent[0]) {
+            if (fdcs[c].id == fdcCurrent[0]) {
                 selectedRow = row - removeRows;
             }
         }
@@ -282,11 +292,25 @@ SettingsStorageControllers::onCurrentMachineChanged(int machineId)
     }
 
     std::vector<Models::Batch> scsi_rows(models, models + SCSI_CARD_MAX);
+    const bool                 m_has_scsi = machine_has_flags(machineId, MACHINE_SCSI) && machine_get_scsi_device(machineId);
     for (const auto &card : Models::Devices(scsi_card_getdevice, scsi_card_get_internal_name, scsi_card_available, 1)) {
         if (card.available && device_is_valid(card.dev, machineId)) {
+            if ((card.id == SCSI_CARD_INTERNAL) && !m_has_scsi)
+                continue;
+
+            QString entry_name = card.name;
+            if ((card.id == SCSI_CARD_INTERNAL) && m_has_scsi) {
+                const device_t *internal = machine_get_scsi_device(machineId);
+
+                entry_name += QString(" (%1)").arg(DeviceConfig::DeviceName(internal, internal->internal_name, 0));
+            }
+
             for (uint8_t i = 0; i < SCSI_CARD_MAX; ++i) {
-                int row = scsi_rows[i].add(card.name, card.id);
-                scSCSI[i]->addDevice(nullptr, card.name);
+                if ((card.id == SCSI_CARD_INTERNAL) && (i > 0))
+                    continue;
+
+                int row = scsi_rows[i].add(entry_name, card.id);
+                scSCSI[i]->addDevice(nullptr, entry_name);
 
                 if (card.id == scsiCardCurrent[i])
                     selectedRows[i] = row - removeRows_[i];
@@ -303,7 +327,6 @@ SettingsStorageControllers::onCurrentMachineChanged(int machineId)
     }
 
     if (machine_has_bus(machineId, MACHINE_BUS_CASSETTE)) {
-        ui->checkBoxCassette->setChecked(cassette_enable > 0);
         ui->checkBoxCassette->setEnabled(true);
     } else {
         ui->checkBoxCassette->setChecked(false);
@@ -432,7 +455,14 @@ SettingsStorageControllers::on_comboBoxSCSI1_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    ui->pushButtonSCSI1->setEnabled(scsi_card_has_config(ui->comboBoxSCSI1->currentData().toInt()) > 0);
+    int scsiCard = ui->comboBoxSCSI1->currentData().toInt();
+
+    if (scsiCard == SCSI_CARD_INTERNAL)
+        ui->pushButtonSCSI1->setEnabled(machine_has_flags(machineId, MACHINE_SCSI) &&
+                                        machine_get_scsi_device(machineId) &&
+                                        device_has_config(machine_get_scsi_device(machineId)));
+    else
+        ui->pushButtonSCSI1->setEnabled(scsi_card_has_config(scsiCard) > 0);
     if (!inMachineChange)
         scsiCardCurrent[0] = ui->comboBoxSCSI1->currentData().toInt();
 }
@@ -456,7 +486,7 @@ SettingsStorageControllers::on_comboBoxSCSI3_currentIndexChanged(int index)
 
     ui->pushButtonSCSI3->setEnabled(scsi_card_has_config(ui->comboBoxSCSI3->currentData().toInt()) > 0);
     if (!inMachineChange)
-        scsiCardCurrent[2] = ui->comboBoxSCSI2->currentData().toInt();
+        scsiCardCurrent[2] = ui->comboBoxSCSI3->currentData().toInt();
 }
 
 void
@@ -467,13 +497,18 @@ SettingsStorageControllers::on_comboBoxSCSI4_currentIndexChanged(int index)
 
     ui->pushButtonSCSI4->setEnabled(scsi_card_has_config(ui->comboBoxSCSI4->currentData().toInt()) > 0);
     if (!inMachineChange)
-        scsiCardCurrent[3] = ui->comboBoxSCSI2->currentData().toInt();
+        scsiCardCurrent[3] = ui->comboBoxSCSI4->currentData().toInt();
 }
 
 void
 SettingsStorageControllers::on_pushButtonSCSI1_clicked()
 {
-    scsi_card_cfg_changed[0] |= DeviceConfig::ConfigureDevice(scsi_card_getdevice(ui->comboBoxSCSI1->currentData().toInt()), 1);
+    int             scsiCard = ui->comboBoxSCSI1->currentData().toInt();
+    const device_t *device   = scsi_card_getdevice(scsiCard);
+
+    if (scsiCard == SCSI_CARD_INTERNAL)
+        device = machine_get_scsi_device(machineId);
+    scsi_card_cfg_changed[0] |= DeviceConfig::ConfigureDevice(device, 1);
 }
 
 void

@@ -31,17 +31,20 @@
  *          Written against the "EtherLink III Parallel Tasking ISA, EISA,
  *          Micro Channel, and PCMCIA Adapter Drivers Technical Reference",
  *          3Com part 09-0398-002B. Register and command names below are
- *          that book's. Plug and Play isolation is not modelled; the ISA
- *          contention mechanism is. Neither is the boot PROM, so the ROM
- *          Size and Base register is decoded but no memory is mapped for it.
+ *          that book's. Both ISA activation mechanisms are modelled, 3Com's
+ *          ID contention and Plug and Play. The boot PROM is: the configuration's
+ *          ROM size and base name the part and its window, and ROM Control
+ *          pages a part of 32 or 64 K through the ISA card's 16 K window.
  *
  *          The transmit and receive FIFO handling follows the Fast
  *          EtherLink EISA model in net_3c59x_eisa.c, which shares the
  *          EtherLink III programming model.
  *
  * Authors: Mike Lycett and contributors
+ *          Marcos Alves
  *
  *          Copyright 2026 Mike Lycett.
+ *          Copyright 2026 Marcos Alves.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -55,13 +58,16 @@
 #include <86box/device.h>
 #include <86box/io.h>
 #include <86box/mca.h>
+#include <86box/mem.h>
 #include <86box/pic.h>
 #include <86box/timer.h>
 #include <86box/random.h>
+#include <86box/rom.h>
 #include <86box/thread.h>
 #include <86box/network.h>
 #include <86box/nvr.h>
 #include <86box/isapnp.h>
+#include <86box/pcmcia.h>
 #include <86box/plat_unused.h>
 
 #ifdef ENABLE_3C509B_LOG
@@ -85,7 +91,7 @@ el3_log(const char *fmt, ...)
 /* The ISA cards, by EEPROM Product ID. */
 enum {
     BOARD_TPO   = 0, /* 3C509B-TPO: 10BASE-T */
-    BOARD_TP    = 1, /* 3C509B-TP: 10BASE-T and AUI */
+    BOARD_TPAUI = 1, /* 3C509B-TP: 10BASE-T and AUI */
     BOARD_COMBO = 2, /* 3C509B-COMBO: 10BASE-T, 10BASE2 and AUI */
     BOARD_BNC   = 3  /* 3C509B: 10BASE2 and AUI */
 };
@@ -101,6 +107,15 @@ enum {
     BOARD_3C529    = 0, /* 3C529: 10BASE2 and AUI */
     BOARD_3C529_TP = 1  /* 3C529-TP: 10BASE-T and AUI */
 };
+
+/* The PC Card, as its device's local; and the LAN function of
+   the 3C562 LAN+modem PC Card (src/pcmcia/pccard_3c562.c). */
+#define BOARD_PCCARD     0x589
+#define BOARD_PCCARD_MFC 0x562
+
+/* The on-board 3C509B of the Dell OptiPlex GXL/GXM: a Plug and Play ISA
+   adapter fixed to the 10BASE-T and AUI model. */
+#define BOARD_ONBOARD    0x509
 
 /* Everything that differs from one card in the family to the next: the
    identity in EEPROM word 3, the EEPROM's default transceiver, and the
@@ -125,6 +140,19 @@ static const el3_variant_t el3_mca_variants[2] = {
     { MCA_ADAPTER_ID_COAX, 0xc000, 0x30 },
     { MCA_ADAPTER_ID_TP,   0x0000, 0x22 }
 };
+
+/* The PC Card, the 3C589D -- 10BASE-T and 10BASE2 through its
+   dongle, Product ID 9058h. */
+static const el3_variant_t el3_pccard_variant = { 0x9058, 0x0000, 0x12 };
+
+/* The 3C562's LAN function -- 10BASE-T only.  Product ID 9562h
+   by the family's numbering; not checked against a real card. */
+static const el3_variant_t el3_3c562_variant = { 0x9562, 0x0000, 0x02 };
+
+/* The boot EPROM's image, in the layout the ROM directory uses. */
+#define ROM_PATH_3C509 "roms/network/3c509/BootWare_3C509_v1.0.BIN"
+#define ROM_PATH_3C509B "roms/network/3c509/3C5-TriROMv1.7.BIN"
+#define PROM_MAX        0x10000 /* the largest part ROM SIZE names (7-17) */
 
 /* ---- the register map ---------------------------------------------------- */
 
@@ -305,13 +333,30 @@ typedef struct el3_t {
     uint8_t mca;
     uint8_t pos_regs[8];
 
+    /* The PC Card (3C589D).  Its socket gives it its I/O window
+       and steers its interrupt; the card answers once its Configuration
+       Option Register holds a configuration index. */
+    uint8_t  pccard;
+    int      pc_socket;
+    uint8_t  pc_cor;
+    pccard_t pc;
+    uint8_t  pc_cis[256];
+    int      pc_cis_len;
+    /* ...or a function of a multi-function card (the 3C562), which holds
+       the configuration registers and the card's IREQ. */
+    pccard_mfc_t *pc_mfc;
+    int           pc_func;
+    pccard_func_t pc_fn;
+
     /* The EEPROM file. */
     char    nvr_name[64];
 
-    /* Plug and Play: the card's resource data is EEPROM words 18h-3Fh. */
-    uint8_t pnp;
-    void   *pnp_card;
-    uint8_t pnp_rom[80];
+    /* Plug and Play: the card's resource data is EEPROM words 18h-3Fh, and
+       its power-up registers the configuration the EEPROM last loaded. */
+    uint8_t                pnp;
+    void                  *pnp_card;
+    uint8_t                pnp_rom[80];
+    isapnp_device_config_t pnp_power_up;
 
     /* The ISA activation mechanism. */
     uint8_t  ids_state;
@@ -348,6 +393,18 @@ typedef struct el3_t {
 
     uint32_t internal_config;
     uint8_t  rom_control;
+
+    /* The boot PROM: the EPROM's image, and the part and window the
+       configuration names (el3_rom_window). A paged part is read through
+       its window one 16 KB page at a time, the page being bits 1:0 of the
+       ROM Control register (6-22). */
+    uint8_t      *prom;        /* the image, a power of two long */
+    uint32_t      prom_mask;   /* its length less one */
+    mem_mapping_t prom_mapping;
+    uint32_t      prom_base;   /* the window, 0 when none */
+    uint32_t      prom_window; /* its size */
+    uint32_t      prom_part;   /* the part's size as ROM SIZE names it */
+    uint8_t       prom_paged;  /* the window shows the page ROM Control picks */
 
     uint16_t fifo_diag;
     uint8_t  bist_ctl; /* FIFO Diagnostic's write-only BIST and BFC bits as last written */
@@ -412,13 +469,19 @@ typedef struct el3_t {
 
 static void el3_update_irq(el3_t *dev);
 static void el3_mca_pos_apply(el3_t *dev);
+static void el3_prom_place(el3_t *dev, uint8_t field);
+static void el3_prom_show(el3_t *dev);
+static void el3_isa_prom_update(el3_t *dev);
 static uint16_t el3_status(const el3_t *dev);
+static void el3_pccard_plug(el3_t *dev);
 
 /* The card this instance is, from the bus it sits on and the board it was
    made as. */
 static const el3_variant_t *
 el3_variant(const el3_t *dev)
 {
+    if (dev->pccard)
+        return dev->board ? &el3_3c562_variant : &el3_pccard_variant;   /* board 1: the 3C562's LAN */
     return dev->mca ? &el3_mca_variants[dev->board] : &el3_isa_variants[dev->board];
 }
 
@@ -559,6 +622,65 @@ el3_eeprom_checksums(el3_t *dev)
     e[0x0f] = (uint16_t) ((hi << 8) | lo);
 }
 
+/* The part and window a ROM field names: ROM SIZE in its bits 5:4 and ROM
+   BASE in 3:0, as Address Configuration bits 13:8 hold them (7-16). ROM
+   SIZE is "the size of the ROM installed", 8, 16, 32 or 64 K. An 8 K part
+   shows whole in an 8 K window, ROM BASE its 8 K step from C0000h; a larger
+   one only through a 16 K window, ROM BASE bit 0 not decoded and 0001b
+   C0000h, "ROMs larger than 16 K ... must be paged using the ROM Page bits
+   in the ROM Control register" (7-17, 7-18). ROM BASE 0000b is no PROM. */
+static void
+el3_rom_window(uint8_t field, uint32_t *base, uint32_t *window, uint32_t *part, uint8_t *paged)
+{
+    const uint32_t step = field & 0x0f;
+    const uint32_t size = 0x2000u << ((field >> 4) & 3);
+
+    *base   = 0x00000;
+    *window = 0;
+    *part   = 0;
+    *paged  = 0;
+    if (step == 0)
+        return;
+
+    *part = size;
+    if (size == 0x2000) {
+        *window = 0x2000;
+        *base   = 0xc0000 + (step << 13);
+    } else {
+        *window = 0x4000;
+        *base   = 0xc0000 + ((step >> 1) << 14);
+        *paged  = (size > 0x4000);
+    }
+}
+
+/* The 3C529's: its POS ROM Size "selects the window size of the boot PROM.
+   The PROM may be 8 K, 16 K, or 32 K", each a whole window -- 32 K at
+   C0000h for 0001b, and at C8000h, D0000h, D8000h for 01xxb, 10xxb, 11xxb
+   (7-11). There is no ROM Control register to page it ("3C509B only",
+   6-22), and no 64 K size. ROM BASE 0000b is no PROM. */
+static void
+el3_mca_rom_window(uint8_t field, uint32_t *base, uint32_t *window, uint32_t *part, uint8_t *paged)
+{
+    const uint32_t step = field & 0x0f;
+    const uint32_t size = 0x2000u << ((field >> 4) & 3);
+
+    *base   = 0x00000;
+    *window = 0;
+    *part   = 0;
+    *paged  = 0;
+    if ((step == 0) || (size > 0x8000))
+        return;
+
+    *part   = size;
+    *window = size;
+    if (size == 0x2000)
+        *base = 0xc0000 + (step << 13);
+    else if (size == 0x4000)
+        *base = 0xc0000 + ((step >> 1) << 14);
+    else
+        *base = 0xc0000 + ((step >> 2) << 15);
+}
+
 /* The EEPROM a card ships with: the image read from a real card, with the
    settings the configuration software owns set to their factory defaults -
    I/O base, IRQ, transceiver and no boot PROM (7-16) - and the emulator's
@@ -571,7 +693,8 @@ el3_eeprom_build(el3_t *dev, uint16_t base, uint8_t irq)
 
     memcpy(e, el3_eeprom_image, sizeof(dev->eeprom));
 
-    /* No boot ROM is modelled, so the card must not advertise one. */
+    /* The ROM field is left zero: the card ships without an EPROM fitted, and
+       where one is fitted is the EEPROM's business, named from software (7-16). */
     e[0x08] = (uint16_t) ((e[0x08] & ~(AC_XCVR | AC_ROM | AC_IO_BASE)) | var->transceiver | (((base - 0x200) >> 4) & AC_IO_BASE));
     e[0x09] = (uint16_t) ((e[0x09] & 0x0fff) | (irq << 12));
 
@@ -739,10 +862,16 @@ el3_update_irq(el3_t *dev)
     }
 
     line = dev->latch && dev->irq && dev->active && (dev->config_control & CC_ENABLE) && (dev->window != 0);
+    if (dev->pccard && !dev->pc_mfc)
+        line = line && (dev->pc_cor & 0x3f);
     if (line == dev->irq_line)
         return;
     dev->irq_line = line;
-    if (line)
+    if (dev->pc_mfc)
+        pccard_mfc_irq(dev->pc_mfc, dev->pc_func, line);   /* its COR gates it */
+    else if (dev->pccard)
+        pcmcia_card_irq(dev->pc_socket, line);   /* the socket steers it */
+    else if (line)
         picint(1 << dev->irq);
     else
         picintc(1 << dev->irq);
@@ -754,7 +883,7 @@ el3_set_irq(el3_t *dev, uint8_t irq)
 {
     if (irq == dev->irq)
         return;
-    if (dev->irq_line)
+    if (dev->irq_line && !dev->pccard)
         picintc(1 << dev->irq);
     dev->irq_line = 0;
     dev->irq      = irq;
@@ -1315,6 +1444,9 @@ el3_tx_reset(el3_t *dev, uint8_t mask)
 static void el3_deactivate(el3_t *dev);
 static void el3_pnp_update(el3_t *dev);
 static void el3_pnp_load_rom(el3_t *dev);
+static void el3_pnp_load_power_up(el3_t *dev);
+static void el3_pnp_mirror_active(el3_t *dev);
+static void el3_pnp_mirror_config(el3_t *dev);
 
 /* Global Reset. Bit 4 is the auto-initialize state machine: resetting it
    rereads the EEPROM and returns the card to ID_WAIT, inactive, so a driver
@@ -1345,6 +1477,9 @@ el3_global_reset(el3_t *dev, uint8_t mask)
         dev->window         = 0;
         dev->cmd_low        = 0;
         dev->rom_control    = 0;
+        /* The page bits are a reset value too, so the window they place has to
+           follow them back to page 0. */
+        el3_prom_show(dev);
     }
     if (!(mask & 0x10)) {
         dev->eeprom_command       = 0;
@@ -1357,10 +1492,26 @@ el3_global_reset(el3_t *dev, uint8_t mask)
            IRQ from the POS registers instead of the EEPROM (10-1). */
         if (dev->mca)
             el3_mca_pos_apply(dev);
+        else {
+            /* An ISA card takes the boot PROM's window from the Address
+               Configuration register the EEPROM has just loaded into it
+               (7-16): the part is fitted or not, and sits where software
+               put it. */
+            el3_isa_prom_update(dev);
+        }
         /* "Plug and Play configuration is also placed in a reset state"
-           (6-3). */
+           (6-3): the Plug and Play registers -- the same registers as
+           Address and Resource Configuration (Table 7-2) -- hold what the
+           EEPROM just loaded into those, the card inactive. That is the
+           Plug and Play Reset command's reset, which keeps the CSN (Plug
+           and Play ISA 1.0a, 4.4.2), not RESETDRV's, which clears it: the
+           book names the configuration, and drivers rely on the CSN
+           surviving. Solaris 2.6's real-mode elx.bef sends the ID Global
+           Reset, then wakes the card by the CSN its configuration
+           assistant gave it to set the card's resources. */
         if (dev->pnp_card != NULL) {
             el3_pnp_load_rom(dev);
+            el3_pnp_load_power_up(dev);
             isapnp_reset_card(dev->pnp_card);
             el3_pnp_update(dev);
         }
@@ -1694,7 +1845,7 @@ el3_reg_read(el3_t *dev, uint8_t off)
                 case W3_INTERNAL_CONFIG + 3:
                     return (uint8_t) (dev->internal_config >> ((off & 3) * 8));
                 case W3_ROM_CONTROL:
-                    return dev->rom_control;
+                    return dev->mca ? 0x00 : dev->rom_control; /* 3C509B only (6-22) */
                 case W3_RX_FREE:
                 case W3_RX_FREE + 1:
                     w = (uint16_t) ((dev->rx_used >= dev->rx_size) ? 0 : (dev->rx_size - dev->rx_used));
@@ -1824,11 +1975,16 @@ el3_reg_write(el3_t *dev, uint8_t off, uint8_t val)
                     if (dev->mca)
                         break;
                     dev->address_config = (uint16_t) ((dev->address_config & 0xff00) | (val & 0xbf));
+                    el3_pnp_mirror_config(dev); /* the same register as Plug and Play's (Table 7-2) */
                     break;
                 case W0_ADDRESS_CONFIG + 1:
                     if (dev->mca)
                         break;
                     dev->address_config = (uint16_t) ((dev->address_config & 0x00ff) | (val << 8));
+                    /* ROM SIZE and ROM BASE are this register's: the window
+                       follows them. */
+                    el3_isa_prom_update(dev);
+                    el3_pnp_mirror_config(dev);
                     break;
                 case W0_RESOURCE_CONFIG:
                     dev->resource_config = (uint16_t) ((dev->resource_config & 0xff00) | val);
@@ -1841,6 +1997,7 @@ el3_reg_write(el3_t *dev, uint8_t off, uint8_t val)
                         val = (uint8_t) ((val & 0x0f) | ((dev->resource_config >> 8) & 0xf0));
                     dev->resource_config = (uint16_t) ((dev->resource_config & 0x00ff) | (val << 8));
                     el3_set_irq(dev, el3_irq_of(dev->resource_config));
+                    el3_pnp_mirror_config(dev);
                     break;
                 case W0_EEPROM_COMMAND:
                     el3_eeprom_command(dev, val);
@@ -1883,7 +2040,12 @@ el3_reg_write(el3_t *dev, uint8_t off, uint8_t val)
                     el3_pnp_update(dev);
                     break;
                 case W3_ROM_CONTROL:
+                    /* "ROM Control Register (3C509B only)" (6-22). */
+                    if (dev->mca)
+                        break;
                     dev->rom_control = val & 0x03;
+                    /* Writing the page bits moves the page the window shows. */
+                    el3_prom_show(dev);
                     break;
                 default:
                     break;
@@ -2046,22 +2208,28 @@ el3_writel(uint16_t port, uint32_t val, void *priv)
 static void
 el3_deactivate(el3_t *dev)
 {
+    if (dev->pccard)
+        return;   /* the socket's I/O window is the card's activation */
     if (!dev->active)
         return;
     io_removehandler(dev->io_base, 0x10, el3_read, el3_readw, el3_readl, el3_write, el3_writew, el3_writel, dev);
     dev->active = 0;
     el3_update_irq(dev);
+    el3_pnp_mirror_active(dev);
 }
 
 static void
 el3_activate(el3_t *dev, uint16_t base)
 {
+    if (dev->pccard)
+        return;
     el3_deactivate(dev);
     dev->io_base = base;
     io_sethandler(dev->io_base, 0x10, el3_read, el3_readw, el3_readl, el3_write, el3_writew, el3_writel, dev);
     dev->active = 1;
     el3_log("3C509B: active at %03x, IRQ %i\n", dev->io_base, dev->irq);
     el3_update_irq(dev);
+    el3_pnp_mirror_active(dev);
 }
 
 /* ---- the MCA POS registers --------------------------------------------------- */
@@ -2075,11 +2243,11 @@ el3_activate(el3_t *dev, uint16_t base)
 static void
 el3_mca_pos_apply(el3_t *dev)
 {
-    uint16_t xcvr   = (uint16_t) (dev->pos_regs[4] & 0x03);
-    uint16_t rom    = (uint16_t) ((dev->pos_regs[3] & 0xfc) << 6);
-    uint16_t iobase = (uint16_t) ((dev->pos_regs[4] >> 2) & 0x3f);
-    uint16_t base   = (uint16_t) (0x200 + (iobase * 0x400));
-    uint8_t  irq    = (uint8_t) (dev->pos_regs[5] & 0x0f);
+    uint16_t xcvr      = (uint16_t) (dev->pos_regs[4] & 0x03);
+    uint16_t rom       = (uint16_t) ((dev->pos_regs[3] & 0xfc) << 6);
+    uint16_t iobase    = (uint16_t) ((dev->pos_regs[4] >> 2) & 0x3f);
+    uint16_t base      = (uint16_t) (0x200 + (iobase * 0x400));
+    uint8_t  irq       = (uint8_t) (dev->pos_regs[5] & 0x0f);
 
     dev->address_config  = (uint16_t) ((xcvr << 14) | rom | iobase);
     dev->resource_config = (uint16_t) ((dev->resource_config & 0x0fff) | (irq << 12));
@@ -2087,9 +2255,16 @@ el3_mca_pos_apply(el3_t *dev)
     if (dev->pos_regs[2] & 0x01) {
         el3_activate(dev, base);
         el3_set_irq(dev, el3_irq_of(dev->resource_config));
+
+        /* The POS register's ROM field names the boot PROM's window, its
+           own way (el3_mca_rom_window). */
+        el3_prom_place(dev, (uint8_t) (rom >> 8));
     } else {
         el3_deactivate(dev);
         el3_set_irq(dev, 0);
+
+        /* A disabled adapter holds none of its resources. */
+        el3_prom_place(dev, 0);
     }
 }
 
@@ -2141,8 +2316,10 @@ el3_id_command(el3_t *dev, uint8_t val)
     } else {
         /* Activate: E0h-FEh names the base, FFh keeps the EEPROM's. The
            last value is also EISA mode, which an ISA slot cannot reach. */
-        if (val != 0xff)
+        if (val != 0xff) {
             dev->address_config = (uint16_t) ((dev->address_config & ~AC_IO_BASE) | (val & AC_IO_BASE));
+            el3_pnp_mirror_config(dev); /* the same register as Plug and Play's (Table 7-2) */
+        }
         if ((dev->address_config & AC_IO_BASE) != AC_EISA)
             el3_activate(dev, (uint16_t) (0x200 + ((dev->address_config & AC_IO_BASE) << 4)));
         dev->ids_state = IDS_WAIT;
@@ -2237,10 +2414,111 @@ el3_pnp_addr_write(UNUSED(uint16_t port), UNUSED(uint8_t val), void *priv)
     }
 }
 
+/* Where the window Address Configuration's ROM SIZE and ROM BASE select
+   starts, 0 when they select none (el3_rom_window). */
+static uint32_t
+el3_rom_start(const el3_t *dev)
+{
+    uint32_t base;
+    uint32_t window;
+    uint32_t part;
+    uint8_t  paged;
+
+    el3_rom_window((uint8_t) ((dev->address_config & AC_ROM) >> 8), &base, &window, &part, &paged);
+    return window ? base : 0;
+}
+
+/* The ROM BASE that starts a window at rom, for the part ROM SIZE names: an
+   8 K part's 8 K step, a larger one's 16 K step, 0001b for C0000h (7-17,
+   7-18); 0000b, no PROM, for an address no window of it starts at. */
+static uint8_t
+el3_rom_base_for(const el3_t *dev, uint32_t rom)
+{
+    if (!(dev->address_config & 0x3000)) {
+        if ((rom >= 0xc2000) && (rom <= 0xde000) && !(rom & 0x1fff))
+            return (uint8_t) ((rom - 0xc0000) >> 13);
+        return 0;
+    }
+    if ((rom < 0xc0000) || (rom > 0xdc000) || (rom & 0x3fff))
+        return 0;
+    if (rom == 0xc0000)
+        return 1;
+    return (uint8_t) (((rom - 0xc0000) >> 14) << 1);
+}
+
+/* The Plug and Play resource registers are "Same as" Address and Resource
+   Configuration (Table 7-2): the I/O base unless it is EISA's, the IRQ, the
+   ROM window. The interrupt type is 02h, edge-triggered and active high. */
+static void
+el3_pnp_config_of(const el3_t *dev, isapnp_device_config_t *config)
+{
+    memset(config, 0, sizeof(*config));
+    if ((dev->address_config & AC_IO_BASE) != AC_EISA)
+        config->io[0].base = (uint16_t) (0x200 + ((dev->address_config & AC_IO_BASE) << 4));
+    config->irq[0].irq   = (uint8_t) (dev->resource_config >> 12);
+    config->irq[0].level = 1;
+    config->mem[0].base  = el3_rom_start(dev);
+    config->activate     = dev->active;
+    config->dma[0].dma   = ISAPNP_DMA_DISABLED;
+    config->dma[1].dma   = ISAPNP_DMA_DISABLED;
+}
+
+/* The power-up values Plug and Play loads at a reset: what the EEPROM put
+   in Address and Resource Configuration, the card inactive -- it comes out
+   of reset in ID_WAIT (7-3). */
+static void
+el3_pnp_load_power_up(el3_t *dev)
+{
+    el3_pnp_config_of(dev, &dev->pnp_power_up);
+    dev->pnp_power_up.activate = 0;
+}
+
+/* Activate reads what the card is: "Cards must report their actual active
+   status when the Activate register is read" (Plug and Play ISA 1.0a,
+   5.1), whichever way it was turned on or off. */
+static void
+el3_pnp_mirror_active(el3_t *dev)
+{
+    if (dev->pnp_card != NULL)
+        isapnp_set_reg(dev->pnp_card, 0, 0x30, dev->active);
+}
+
+/* The resource registers as a read finds them after Address or Resource
+   Configuration changed some other way: a window 0 write, an ID sequence
+   activation. */
+static void
+el3_pnp_mirror_config(el3_t *dev)
+{
+    isapnp_device_config_t config;
+
+    if (dev->pnp_card == NULL)
+        return;
+    el3_pnp_config_of(dev, &config);
+    isapnp_set_reg(dev->pnp_card, 0, 0x40, (uint8_t) (config.mem[0].base >> 16));
+    isapnp_set_reg(dev->pnp_card, 0, 0x41, (uint8_t) (config.mem[0].base >> 8));
+    isapnp_set_reg(dev->pnp_card, 0, 0x60, (uint8_t) (config.io[0].base >> 8));
+    isapnp_set_reg(dev->pnp_card, 0, 0x61, (uint8_t) config.io[0].base);
+    isapnp_set_reg(dev->pnp_card, 0, 0x70, config.irq[0].irq);
+}
+
+/* The registers that do not keep what is written: Memory Control reads 0
+   (fixed size), the range length is not a register of this card ("Any Plug
+   and Play registers that are not shown ... return zero when read"), and
+   the interrupt type is 02h (Table 7-2). */
+static void
+el3_pnp_fixed_regs(el3_t *dev)
+{
+    isapnp_set_reg(dev->pnp_card, 0, 0x42, 0x00);
+    isapnp_set_reg(dev->pnp_card, 0, 0x43, 0x00);
+    isapnp_set_reg(dev->pnp_card, 0, 0x44, 0x00);
+    isapnp_set_reg(dev->pnp_card, 0, 0x71, 0x02);
+}
+
 /* The Plug and Play registers for the I/O base, the IRQ and the ROM base
    "are also transferred into their respective Address Configuration and
-   Resource Configuration fields", and Activate turns the card's I/O on
-   and off (7-5). */
+   Resource Configuration fields" as they are written, and Activate turns
+   the card's I/O on and off (7-5). A reset hands over the power-up values,
+   which are what the EEPROM loaded (el3_pnp_load_power_up). */
 static void
 el3_pnp_config_changed(uint8_t ld, isapnp_device_config_t *config, void *priv)
 {
@@ -2251,22 +2529,13 @@ el3_pnp_config_changed(uint8_t ld, isapnp_device_config_t *config, void *priv)
     if (ld != 0)
         return;
 
-    /* A reset or deactivation turns the card off but must not replace the
-       I/O base and IRQ it took from the EEPROM: a card activated by the ID
-       sequence still uses those. Plug and Play resources apply only when
-       Plug and Play activates the card. */
-    if (!config->activate) {
-        el3_deactivate(dev);
-        return;
-    }
-
     if ((base >= 0x200) && (base <= 0x3e0))
         dev->address_config = (uint16_t) ((dev->address_config & ~AC_IO_BASE) | ((base - 0x200) >> 4));
-    /* An 8 KB ROM window (the resource data's) at C2000h-DE000h: ROM SIZE
-       00b and ROM BASE its 8 KB step (7-17); anything else disables it. */
-    dev->address_config &= (uint16_t) ~AC_ROM;
-    if ((rom >= 0xc2000) && (rom <= 0xde000) && !(rom & 0x1fff))
-        dev->address_config |= (uint16_t) (((rom - 0xc0000) >> 13) << 8);
+    /* The registers hold the window's base and go to ROM BASE; ROM SIZE is
+       the part's, "the size of the ROM installed" (7-16), and stays. The
+       window already selected keeps ROM BASE as it is. */
+    if (rom != el3_rom_start(dev))
+        dev->address_config = (uint16_t) ((dev->address_config & ~0x0f00) | (el3_rom_base_for(dev, rom) << 8));
     dev->resource_config = (uint16_t) ((dev->resource_config & 0x0fff) | ((config->irq[0].irq & 0x0f) << 12));
     el3_set_irq(dev, el3_irq_of(dev->resource_config));
 
@@ -2274,6 +2543,14 @@ el3_pnp_config_changed(uint8_t ld, isapnp_device_config_t *config, void *priv)
         el3_activate(dev, base);
     else
         el3_deactivate(dev);
+
+    /* The window the resource data named goes on the bus the way the
+       reset paths place one, so an activated card shows its PROM where the
+       configuration program put it. */
+    el3_isa_prom_update(dev);
+
+    el3_pnp_fixed_regs(dev);
+    el3_pnp_mirror_active(dev);
 }
 
 /* The serial identifier and resource data are the EEPROM's words 18h-3Fh,
@@ -2319,13 +2596,161 @@ el3_reset(void *priv)
     el3_global_reset((el3_t *) priv, 0);
 }
 
+/* The page of a paged part the window shows: "It is ignored except for ROM
+   sizes of 32 or 64 K" (6-22), and a 32 K part has two pages. */
+static uint32_t
+el3_prom_page(const el3_t *dev)
+{
+    if (!dev->prom_paged)
+        return 0;
+    return dev->rom_control & ((dev->prom_part >> 14) - 1);
+}
+
+/* The EPROM address a read in the window reaches: the offset into the
+   window, the page above it. An image smaller than the part repeats, as a
+   part's unconnected address lines would make it. */
+static uint32_t
+el3_prom_addr(const el3_t *dev, uint32_t addr)
+{
+    return ((el3_prom_page(dev) << 14) | ((addr - dev->prom_base) & (dev->prom_window - 1))) & dev->prom_mask;
+}
+
+static uint8_t
+el3_prom_readb(uint32_t addr, void *priv)
+{
+    const el3_t *dev = (el3_t *) priv;
+
+    return dev->prom[el3_prom_addr(dev, addr)];
+}
+
+static uint16_t
+el3_prom_readw(uint32_t addr, void *priv)
+{
+    return (uint16_t) (el3_prom_readb(addr, priv) | (el3_prom_readb(addr + 1, priv) << 8));
+}
+
+static uint32_t
+el3_prom_readl(uint32_t addr, void *priv)
+{
+    return (uint32_t) (el3_prom_readw(addr, priv) | ((uint32_t) el3_prom_readw(addr + 2, priv) << 16));
+}
+
+/* The boot PROM's image, read the first time a register names a window for
+   it: up to the largest part, padded to a power of two. */
+static int
+el3_prom_load(el3_t *dev)
+{
+    FILE    *fp;
+    long     len;
+    uint32_t size;
+
+    if (dev->prom != NULL)
+        return 1;
+
+    fp = rom_fopen(ROM_PATH_3C509B, "rb");
+    if (fp == NULL) {
+        el3_log("3C509B: no boot PROM image at %s\n", ROM_PATH_3C509B);
+        return 0;
+    }
+    if ((fseek(fp, 0L, SEEK_END) != 0) || ((len = ftell(fp)) <= 0) || (fseek(fp, 0L, SEEK_SET) != 0)) {
+        (void) fclose(fp);
+        return 0;
+    }
+    if (len > PROM_MAX)
+        len = PROM_MAX;
+    for (size = 0x2000; size < (uint32_t) len; size <<= 1)
+        ;
+
+    dev->prom = (uint8_t *) malloc(size);
+    memset(dev->prom, 0xff, size);
+    if (fread(dev->prom, 1, (size_t) len, fp) != (size_t) len) {
+        (void) fclose(fp);
+        free(dev->prom);
+        dev->prom = NULL;
+        return 0;
+    }
+    (void) fclose(fp);
+    dev->prom_mask = size - 1;
+
+    /* Kept off the bus until a register names a window for it. */
+    mem_mapping_add(&dev->prom_mapping, 0xc0000, 0x2000, el3_prom_readb, el3_prom_readw, el3_prom_readl,
+                    NULL, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_disable(&dev->prom_mapping);
+    return 1;
+}
+
+/* Put on the bus what the registers name: nothing, or the window, showing
+   the page ROM Control picks of a paged part. Code runs from the image in
+   place where the window is one stretch of it. */
+static void
+el3_prom_show(el3_t *dev)
+{
+    if (dev->prom == NULL)
+        return;
+
+    if (dev->prom_window == 0) {
+        if (dev->prom_mapping.enable) {
+            mem_mapping_disable(&dev->prom_mapping);
+            el3_log("3C509B: boot PROM window closed\n");
+        }
+        return;
+    }
+
+    mem_mapping_set_exec(&dev->prom_mapping, (dev->prom_window <= (dev->prom_mask + 1)) ?
+                                                 (dev->prom + ((el3_prom_page(dev) << 14) & dev->prom_mask)) :
+                                                 NULL);
+    if (!dev->prom_mapping.enable || (dev->prom_mapping.base != dev->prom_base) ||
+        (dev->prom_mapping.size != dev->prom_window)) {
+        mem_mapping_set_addr(&dev->prom_mapping, dev->prom_base, dev->prom_window);
+        el3_log("3C509B: %u KB boot PROM, %u KB window at %05x\n", dev->prom_part >> 10, dev->prom_window >> 10,
+                dev->prom_base);
+    }
+}
+
+/* The part and window a ROM field names, the ISA card's way or the 3C529's,
+   put on the bus. A window smaller than the part shows its start, as on the
+   adapter: a BootWare that needs more of itself is configured wrong there
+   too. */
+static void
+el3_prom_place(el3_t *dev, uint8_t field)
+{
+    if (dev->mca)
+        el3_mca_rom_window(field, &dev->prom_base, &dev->prom_window, &dev->prom_part, &dev->prom_paged);
+    else
+        el3_rom_window(field, &dev->prom_base, &dev->prom_window, &dev->prom_part, &dev->prom_paged);
+    if ((dev->prom_window != 0) && !el3_prom_load(dev))
+        dev->prom_window = 0;
+
+    el3_prom_show(dev);
+}
+
+/* The ISA card's boot PROM: fitted when the EEPROM's word 08h names one --
+   Plug and Play and window 0 move the window, not the part -- and shown
+   where Address Configuration's ROM SIZE and ROM BASE say (7-16). */
+static void
+el3_isa_prom_update(el3_t *dev)
+{
+    el3_prom_place(dev, (dev->eeprom[0x08] & AC_ROM) ? (uint8_t) ((dev->address_config & AC_ROM) >> 8) : 0);
+}
+
 static void *
 el3_init(const device_t *info)
 {
     el3_t   *dev = (el3_t *) calloc(1, sizeof(el3_t));
     int      mac;
 
-    if (info->flags & DEVICE_MCA) {
+    if ((info->local == BOARD_PCCARD) || (info->local == BOARD_PCCARD_MFC)) {
+        /* The 3C589D PC Card, in the socket its instance names;
+           no Plug and Play, no ID port.  Or the 3C562's LAN function, made by
+           that card (in its device context, so the same socket and the
+           card's settings), which then takes el3_mfc_function(). */
+        dev->pccard    = 1;
+        dev->board     = (info->local == BOARD_PCCARD_MFC);
+        dev->pnp       = 0;
+        dev->pc_socket = device_get_instance() - 1;
+        if ((dev->pc_socket < 0) || (dev->pc_socket >= PCMCIA_SOCKETS))
+            dev->pc_socket = 0;
+    } else if (info->flags & DEVICE_MCA) {
         /* The MCA adapter has no jumpers and Plug and Play: the system
            configuration program gives it its resources through the POS
            registers, so nothing here comes from the device's own options. */
@@ -2336,6 +2761,9 @@ el3_init(const device_t *info)
         dev->pnp         = 0;
         dev->pos_regs[0] = (uint8_t) id;
         dev->pos_regs[1] = (uint8_t) (id >> 8);
+    } else if (info->local == BOARD_ONBOARD) {
+        dev->board = BOARD_TPAUI;
+        dev->pnp   = 1;
     } else {
         dev->board = (uint8_t) device_get_config_int("board");
         /* Plug and Play is on as the card ships; 3C5X9CFG can turn it off in
@@ -2364,18 +2792,30 @@ el3_init(const device_t *info)
     if (!el3_eeprom_restore(dev)) {
         /* What a card ships with, as 3Com documents it for the 3C509B-TP: I/O
            base 300h, IRQ 10, Plug and Play enabled and no boot PROM - the last
-           is why word 08h's ROM field is left alone. */
-        el3_eeprom_build(dev, 0x300, 10);
+           is why word 08h's ROM field is left alone.  The PC Card's address
+           and resource configuration are 0 and IRQ 3, which its drivers set
+           anyway (3c589_cs): the socket decodes the address, and IRQ 3
+           sends the interrupt to the card's IREQ pin. */
+        if (dev->pccard)
+            el3_eeprom_build(dev, 0x200, 3);
+        else
+            el3_eeprom_build(dev, 0x300, 10);
         el3_eeprom_save(dev);
+    }
+    /* The Plug and Play card before the power-up reset, which loads its
+       registers with the EEPROM's configuration as every reset does. */
+    if (!dev->mca) {
+        el3_pnp_load_rom(dev);
+        dev->pnp_card = isapnp_add_card(dev->pnp_rom, sizeof(dev->pnp_rom), el3_pnp_config_changed, NULL, NULL, NULL, dev);
+        isapnp_set_device_defaults(dev->pnp_card, 0, &dev->pnp_power_up);
     }
     el3_global_reset(dev, 0);
 
-    if (dev->mca) {
+    if (dev->pccard) {
+        /* Nothing on the bus of its own: the socket's windows lead here. */
+    } else if (dev->mca) {
         mca_add(el3_mca_read, el3_mca_write, el3_mca_feedb, NULL, dev);
     } else {
-        el3_pnp_load_rom(dev);
-        dev->pnp_card = isapnp_add_card(dev->pnp_rom, sizeof(dev->pnp_rom), el3_pnp_config_changed, NULL, NULL, NULL, dev);
-        el3_pnp_update(dev);
         io_sethandler(0x279, 1, NULL, NULL, NULL, el3_pnp_addr_write, NULL, NULL, dev);
 
         /* The ID port can be any 01x0h port the host picks. */
@@ -2384,7 +2824,13 @@ el3_init(const device_t *info)
     }
 
     dev->link_up = 1;
-    dev->card    = network_attach(dev, dev->mac, el3_rx, el3_set_link_state);
+    if (dev->pccard) {
+        dev->active = 1;
+        dev->card   = pcmcia_network_attach(dev->pc_socket, dev, dev->mac, el3_rx, el3_set_link_state);
+        if (info->local == BOARD_PCCARD)
+            el3_pccard_plug(dev);
+    } else
+        dev->card = network_attach(dev, dev->mac, el3_rx, el3_set_link_state);
     if (dev->card->link_state & NET_LINK_DOWN)
         dev->link_up = 0;
 
@@ -2403,15 +2849,171 @@ el3_close(void *priv)
     if (dev == NULL)
         return;
     el3_deactivate(dev);
-    if (!dev->mca) {
+    if (!dev->mca && !dev->pccard) {
         for (uint16_t p = 0x100; p < 0x200; p += 0x10)
             io_removehandler(p, 1, el3_id_read, NULL, NULL, el3_id_write, NULL, NULL, dev);
         io_removehandler(0x279, 1, NULL, NULL, NULL, el3_pnp_addr_write, NULL, NULL, dev);
     }
-    if (dev->irq_line)
+    if (dev->pccard && !dev->board)
+        pcmcia_insert(dev->pc_socket, NULL);   /* the 3C562's card takes itself out */
+    else if (dev->irq_line && !dev->pccard)
         picintc(1 << dev->irq);
+    if (dev->prom != NULL) {
+        mem_mapping_disable(&dev->prom_mapping);
+        free(dev->prom);
+    }
     netcard_close(dev->card);
     free(dev);
+}
+
+/* ---- The PC Card (3C589D) --------------------------------------- */
+
+#define PC_COR        0x0200   /* attribute memory: the Configuration Option Register */
+#define PC_COR_SRESET 0x80
+#define PC_COR_INDEX  0x3f
+
+static uint8_t
+el3_pc_attr_read(uint32_t addr, void *priv)
+{
+    const el3_t *dev = (el3_t *) priv;
+
+    if (addr & 1)
+        return 0xff;
+    if (addr == PC_COR)
+        return dev->pc_cor;
+    return ((addr >> 1) < (uint32_t) dev->pc_cis_len) ? dev->pc_cis[addr >> 1] : 0xff;
+}
+
+static void
+el3_pc_attr_write(uint32_t addr, uint8_t val, void *priv)
+{
+    el3_t *dev = (el3_t *) priv;
+
+    if (addr != PC_COR)
+        return;
+    if (val & PC_COR_SRESET) {
+        el3_global_reset(dev, 0);
+        dev->pc_cor = PC_COR_SRESET;
+    } else
+        dev->pc_cor = val;
+    el3_update_irq(dev);
+}
+
+/* The card's sixteen ports, wherever the socket's I/O window put them. */
+static uint8_t
+el3_pc_read(uint16_t port, void *priv)
+{
+    el3_t *dev = (el3_t *) priv;
+    return (dev->pc_cor & PC_COR_INDEX) ? el3_read(port, dev) : 0xff;
+}
+
+static uint16_t
+el3_pc_readw(uint16_t port, void *priv)
+{
+    el3_t *dev = (el3_t *) priv;
+    return (dev->pc_cor & PC_COR_INDEX) ? el3_readw(port, dev) : 0xffff;
+}
+
+static void
+el3_pc_write(uint16_t port, uint8_t val, void *priv)
+{
+    el3_t *dev = (el3_t *) priv;
+    if (dev->pc_cor & PC_COR_INDEX)
+        el3_write(port, val, dev);
+}
+
+static void
+el3_pc_writew(uint16_t port, uint16_t val, void *priv)
+{
+    el3_t *dev = (el3_t *) priv;
+    if (dev->pc_cor & PC_COR_INDEX)
+        el3_writew(port, val, dev);
+}
+
+/* Power-on, power-off and the RESET pin: the card's own reset, and an
+   unconfigured card. */
+static void
+el3_pc_reset(void *priv)
+{
+    el3_t *dev = (el3_t *) priv;
+
+    dev->pc_cor = 0;
+    el3_global_reset(dev, 0);
+}
+
+static void
+el3_pccard_plug(el3_t *dev)
+{
+    dev->pc_cis_len = pccard_cis_3c589d(dev->pc_cis);
+    dev->pc         = (pccard_t) {
+        .name       = "3Com 3C589D",
+        .attr_read  = el3_pc_attr_read,
+        .attr_write = el3_pc_attr_write,
+        .io_read    = el3_pc_read,
+        .io_readw   = el3_pc_readw,
+        .io_write   = el3_pc_write,
+        .io_writew  = el3_pc_writew,
+        .reset      = el3_pc_reset,
+        .priv       = dev
+    };
+    pcmcia_insert(dev->pc_socket, &dev->pc);
+}
+
+/* ---- The 3C562's LAN function ---------------------------------- */
+
+/* The function's I/O: the offset into its sixteen ports is the register. */
+static uint8_t
+el3_mfc_read(uint16_t off, void *priv)
+{
+    return el3_read(off, priv);
+}
+
+static uint16_t
+el3_mfc_readw(uint16_t off, void *priv)
+{
+    return el3_readw(off, priv);
+}
+
+static void
+el3_mfc_write(uint16_t off, uint8_t val, void *priv)
+{
+    el3_write(off, val, priv);
+}
+
+static void
+el3_mfc_writew(uint16_t off, uint16_t val, void *priv)
+{
+    el3_writew(off, val, priv);
+}
+
+/* RESET, power-off or the function's COR SRESET: an unconfigured card. */
+static void
+el3_mfc_reset(void *priv)
+{
+    el3_global_reset((el3_t *) priv, 0);
+}
+
+/* For pccard_3c562.c: the LAN function made by threec562_lan_device's init,
+   as function func of m; its station address into mac (for the CIS). */
+const pccard_func_t *
+el3_mfc_function(void *priv, pccard_mfc_t *m, int func, uint8_t mac[6])
+{
+    el3_t *dev = (el3_t *) priv;
+
+    dev->pc_mfc  = m;
+    dev->pc_func = func;
+    dev->pc_fn   = (pccard_func_t) {
+        .io_len    = 16,
+        .io_read   = el3_mfc_read,
+        .io_write  = el3_mfc_write,
+        .io_readw  = el3_mfc_readw,
+        .io_writew = el3_mfc_writew,
+        .reset     = el3_mfc_reset,
+        .enable    = NULL,
+        .priv      = dev
+    };
+    memcpy(mac, dev->mac, 6);
+    return &dev->pc_fn;
 }
 
 static const device_config_t el3_isa_config[] = {
@@ -2425,10 +3027,11 @@ static const device_config_t el3_isa_config[] = {
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = {
-            { .description = "3C509B-TPO (10BASE-T)",               .value = BOARD_TPO   },
-            { .description = "3C509B-TP (10BASE-T, AUI)",           .value = BOARD_TP    },
-            { .description = "3C509B-COMBO (10BASE-T, BNC, AUI)",   .value = BOARD_COMBO },
             { .description = "3C509B (BNC, AUI)",                   .value = BOARD_BNC   },
+            { .description = "3C509B-TPO (10BASE-T)",               .value = BOARD_TPO   },
+            { .description = "3C509B-TP (10BASE-T, AUI)",           .value = BOARD_TPAUI },
+         // { .description = "3C509B-TPC (10BASE-T, Coaxial)",      .value = BOARD_TPC   }, TODO: to implement its coaxial (wireless?) version
+            { .description = "3C509B-COMBO (10BASE-T, BNC, AUI)",   .value = BOARD_COMBO },
             { .description = ""                                                          }
         },
         .bios           = { { 0 } }
@@ -2466,7 +3069,7 @@ static const device_config_t el3_mca_config[] = {
 const device_t threec509b_device = {
     .name          = "3Com EtherLink III ISA (3C509B)",
     .internal_name = "3c509b",
-    .flags         = DEVICE_ISA,
+    .flags         = DEVICE_ISA, /* "The 3C509B ... support[s] 8-bit accesses" (10-5) */
     .local         = 0,
     .init          = el3_init,
     .close         = el3_close,
@@ -2475,6 +3078,20 @@ const device_t threec509b_device = {
     .speed_changed = NULL,
     .force_redraw  = NULL,
     .config        = el3_isa_config
+};
+
+const device_t threec509b_onboard_device = {
+    .name          = "3Com EtherLink III ISA (3C509B) On-Board",
+    .internal_name = "3c509b_onboard",
+    .flags         = DEVICE_ISA,
+    .local         = BOARD_ONBOARD,
+    .init          = el3_init,
+    .close         = el3_close,
+    .reset         = el3_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = el3_mca_config
 };
 
 const device_t threec529_mc_device = {
@@ -2503,4 +3120,36 @@ const device_t threec529_tp_device = {
     .speed_changed = NULL,
     .force_redraw  = NULL,
     .config        = el3_mca_config
+};
+
+/* The 3C589D, a PC Card (pcmcia.c's list). */
+const device_t threec589d_device = {
+    .name          = "3Com EtherLink III LAN PC Card (3C589D)",
+    .internal_name = "3c589d",
+    .flags         = DEVICE_ISA,
+    .local         = BOARD_PCCARD,
+    .init          = el3_init,
+    .close         = el3_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = el3_mca_config
+};
+
+/* The LAN function of the 3C562D LAN+modem PC Card; made by
+   pccard_3c562.c, in no list of its own.  Its EEPROM file is
+   eeprom_3c562d_lan_<socket + 1>.nvr. */
+const device_t threec562_lan_device = {
+    .name          = "3Com EtherLink III LAN+33.6 Modem PC Card (3C562D)",
+    .internal_name = "3c562d_lan",
+    .flags         = DEVICE_ISA,
+    .local         = BOARD_PCCARD_MFC,
+    .init          = el3_init,
+    .close         = el3_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
 };

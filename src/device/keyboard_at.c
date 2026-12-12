@@ -4301,7 +4301,7 @@ static const scancode scancode_set82[512] = {
     { .mk = {      0x4A, 0 }, .brk = {       0xF0, 0x4A, 0 } }, /* 035 */
     { .mk = {      0x59, 0 }, .brk = {       0xF0, 0x59, 0 } }, /* 036 */
     { .mk = {      0x7C, 0 }, .brk = {       0xF0, 0x7C, 0 } }, /* 037 */
-    { .mk = {      0x13, 0 }, .brk = {       0xF0, 0x13, 0 } }, /* 038 0x3A LALT = Kanji */
+    { .mk = {      0x13, 0 }, .brk = {       0xF0, 0x13, 0 } }, /* 038 L-Alt = 13h */
     { .mk = {      0x29, 0 }, .brk = {       0xF0, 0x29, 0 } }, /* 039 */
     { .mk = {      0x58, 0 }, .brk = {       0xF0, 0x58, 0 } }, /* 03a */
     { .mk = {      0x05, 0 }, .brk = {       0xF0, 0x05, 0 } }, /* 03b */
@@ -4370,7 +4370,7 @@ static const scancode scancode_set82[512] = {
     { .mk = {      0x65, 0 }, .brk = {       0xF0, 0x65, 0 } }, /* 07a */
     { .mk = {      0x67, 0 }, .brk = {       0xF0, 0x67, 0 } }, /* 07b 0x33 Muhenkan */
     { .mk = {      0x68, 0 }, .brk = {       0xF0, 0x68, 0 } }, /* 07c */
-    { .mk = {      0x5d, 0 }, .brk = {       0xf0, 0x5d, 0 } }, /* 07d 0x30 Yen, Vertical line */
+    { .mk = {      0x50, 0 }, .brk = {       0xf0, 0x50, 0 } }, /* 07d 0x30 Yen, Vertical line */
     { .mk = {      0x6D, 0 }, .brk = {       0xF0, 0x6D, 0 } }, /* 07e */
     { .mk = {      0x6E, 0 }, .brk = {       0xF0, 0x6E, 0 } }, /* 07f */
     { .mk = {      0x80, 0 }, .brk = {       0xf0, 0x80, 0 } }, /* 080 */
@@ -4557,7 +4557,7 @@ static const scancode scancode_set82[512] = {
     { .mk = {0xe0, 0x4A, 0 }, .brk = { 0xe0, 0xF0, 0x4A, 0 } }, /* 135 */
     { .mk = {            0 }, .brk = {                   0 } }, /* 136 */
     { .mk = {0xe0, 0x7C, 0 }, .brk = { 0xe0, 0xF0, 0x7C, 0 } }, /* 137 */
-    { .mk = {0xe0, 0x11, 0 }, .brk = { 0xe0, 0xF0, 0x11, 0 } }, /* 138* 0x31 R-Alt */
+    { .mk = {      0x11, 0 }, .brk = {       0xF0, 0x11, 0 } }, /* 138 R-Alt = 11h */
     { .mk = {            0 }, .brk = {                   0 } }, /* 139 */
     { .mk = {0xe0, 0x58, 0 }, .brk = { 0xe0, 0xF0, 0x58, 0 } }, /* 13a */
     { .mk = {0xe0, 0x05, 0 }, .brk = { 0xe0, 0xF0, 0x05, 0 } }, /* 13b */
@@ -5682,7 +5682,9 @@ keyboard_at_set_scancode_set_persistent(uint8_t persistent)
 static void
 keyboard_at_set_defaults(atkbc_dev_t *dev)
 {
-    dev->rate = 1;
+    /* 500 ms, then 10.9 characters per second. */
+    dev->rate = 0x2b;
+    keyboard_set_typematic(dev->rate);
 
     keyboard_set3_all_break  = 0;
     keyboard_set3_all_repeat = 0;
@@ -5722,6 +5724,23 @@ keyboard_at_invalid_cmd(atkbc_dev_t *dev)
     kbc_at_dev_queue_add(dev, inv_cmd_response, 0);
 }
 
+/* The enhanced keyboard used by the 101/102/106-key layouts implements the
+   PS/2 command set (F0 to select the scan code set, and the set 3 only F7-FA
+   key type commands) even when it is fitted with an AT connector; the 84-key
+   AT keyboard does not (IBM Keyboards (101- and 102-Key), October 1990,
+   p. 21, 23 and 34). */
+static int
+keyboard_at_has_ps2_commands(atkbc_dev_t *dev)
+{
+    if (dev->type & FLAG_PS2_KBD)
+        return 1;
+
+    if (dev->lk250 || (dev->type & FLAG_AX))
+        return 0;
+
+    return ((dev->type & FLAG_TYPE_MASK) > KBD_84_KEY);
+}
+
 static void
 keyboard_at_write(void *priv)
 {
@@ -5756,6 +5775,18 @@ keyboard_at_write(void *priv)
                     case 0x81:
                     case 0x82:
                     case 0x8a:
+                        /* Sets 81h/82h/8Ah only exist on the Japanese 5576
+                           keyboards; other keyboards answer resend and keep
+                           their current set (J-DOS then reports BIOS-102).
+                           Go back to scanning instead of waiting for another
+                           parameter: the host may give up after the resend
+                           (MS-DOS KEYB tries F0 82 three times, then sends
+                           nothing more), which would leave the keyboard dead. */
+                        if ((val >= 0x81) && !dev->ps55) {
+                            kbc_at_dev_queue_add(dev, 0xfe, 0); /* Resend */
+                            keyboard_at_log("%s: Set scan code set [%02X] not supported - resend\n", dev->name, val);
+                            break;
+                        }
                         kbc_at_dev_queue_add(dev, 0xfa, 0); /* ACK */
                         keyboard_mode = val;
                         is_special = 0;
@@ -5780,6 +5811,7 @@ keyboard_at_write(void *priv)
                     dev->state = DEV_STATE_MAIN_WANT_IN;
                 } else {
                     dev->rate = val;
+                    keyboard_set_typematic(val);
                     kbc_at_dev_queue_add(dev, 0xfa, 0); /* Command response */
                     keyboard_at_log("%s: Set typematic rate/delay [%02X]\n", dev->name, val);
                 }
@@ -5806,6 +5838,20 @@ keyboard_at_write(void *priv)
         }
 
         switch (val) {
+            case 0xab: /* Request Keyboard ID */
+                if (dev->lk250) {
+                    /* The LK250 answers ABh with two bytes and no ACK: the version,
+                       then the mode (01h industry standard, 02h DIGITAL extended)
+                       (TRM 8-22/8-23). The VAXmate BIOS takes a valid answer as
+                       "clock present" when DOS asks through INT 15 AH=D0h, so
+                       without it the DOS date stays at 1-01-1980. */
+                    keyboard_at_log("%s: LK250: request keyboard ID\n", dev->name);
+                    kbc_at_dev_queue_add(dev, 0x01, 0); /* version */
+                    kbc_at_dev_queue_add(dev, 0x01, 0); /* industry standard mode */
+                } else
+                    kbc_at_dev_queue_add(dev, 0xfe, 0); /* Resend, as the default case. */
+                break;
+
             case 0xed: /* set/reset LEDs */
                 if ((dev->flags & FLAG_CTRLDAT) && (dev->command == 0xed))
                     keyboard_scan = 1;
@@ -5828,7 +5874,7 @@ keyboard_at_write(void *priv)
                 break;
 
             case 0xf0: /* get/set scan code set */
-                if (dev->type & FLAG_PS2_KBD) {
+                if (keyboard_at_has_ps2_commands(dev)) {
                     dev->command = val;
                     keyboard_at_log("%s: scan code set\n", dev->name);
                     dev->flags |= FLAG_CTRLDAT;
@@ -5887,6 +5933,9 @@ keyboard_at_write(void *priv)
                 keyboard_set3_all_repeat = 0;
                 memset(keyboard_set3_flags, 0, 512);
 
+                dev->rate = 0x2b;
+                keyboard_set_typematic(dev->rate);
+
                 if (!(dev->flags & FLAG_PRESERVE_SET)) {
                     keyboard_mode = 0x02;
                     keyboard_at_set_scancode_set(dev);
@@ -5894,34 +5943,37 @@ keyboard_at_write(void *priv)
                 break;
 
             case 0xf7: /* set all keys to repeat */
-                if (dev->type & FLAG_PS2_KBD) {
+                if (keyboard_at_has_ps2_commands(dev)) {
                     keyboard_at_log("%s: set all keys to repeat\n", dev->name);
                     kbc_at_dev_queue_add(dev, 0xfa, 0);
-                    keyboard_set3_all_break = 1;
+                    keyboard_set3_all_repeat = 1;
+                    keyboard_set3_all_break  = 0;
                 } else
                     keyboard_at_invalid_cmd(dev);
                 break;
 
             case 0xf8: /* set all keys to give make/break codes */
-                if (dev->type & FLAG_PS2_KBD) {
+                if (keyboard_at_has_ps2_commands(dev)) {
                     keyboard_at_log("%s: set all keys to give make/break codes\n", dev->name);
                     kbc_at_dev_queue_add(dev, 0xfa, 0);
-                    keyboard_set3_all_break = 1;
+                    keyboard_set3_all_repeat = 0;
+                    keyboard_set3_all_break  = 1;
                 } else
                     keyboard_at_invalid_cmd(dev);
                 break;
 
             case 0xf9: /* set all keys to give make codes only */
-                if (dev->type & FLAG_PS2_KBD) {
+                if (keyboard_at_has_ps2_commands(dev)) {
                     keyboard_at_log("%s: set all keys to give make codes only\n", dev->name);
                     kbc_at_dev_queue_add(dev, 0xfa, 0);
-                    keyboard_set3_all_break = 0;
+                    keyboard_set3_all_repeat = 0;
+                    keyboard_set3_all_break  = 0;
                 } else
                     keyboard_at_invalid_cmd(dev);
                 break;
 
             case 0xfa: /* set all keys to repeat and give make/break codes */
-                if (dev->type & FLAG_PS2_KBD) {
+                if (keyboard_at_has_ps2_commands(dev)) {
                     keyboard_at_log("%s: set all keys to repeat and give make/break codes\n", dev->name);
                     kbc_at_dev_queue_add(dev, 0xfa, 0);
                     keyboard_set3_all_repeat = 1;
@@ -6020,9 +6072,10 @@ keyboard_at_init(const device_t *info)
        Key 56  = Japanese key next to right shift, scan code:              5C (Backslash 73);
        Key 59  = Japanese key between left Ctrl and left Alt, scan code:   85 (Muhenkan 7B);
        Key 63  = Japanese key between right Ctrl and right Alt, scan code: 86 (Henkan/Zenkouho 79);
-       Key 65? = Japanese key between right Ctrl and right Alt, scan code: 87 (Hiragana/Katakana 70).
-     */
-    dev->type = info->local | device_get_config_int("keys");
+       Key 65? = Japanese key between right Ctrl and right Alt, scan code: 87 (Hiragana/Katakana 70). */
+    dev->type  = (info->local & ~(FLAG_PS55_KBD | FLAG_LK250_KBD)) | device_get_config_int("keys");
+    dev->ps55  = !!(info->local & FLAG_PS55_KBD);
+    dev->lk250 = !!(info->local & FLAG_LK250_KBD);
 
     /*
         We assume that the IBM PS/55 machine uses the 5576-002 keyboard (JP/CN layout) here.
@@ -6051,7 +6104,7 @@ keyboard_at_init(const device_t *info)
     SavedKbd = dev;
     keyboard_update_states(0, 0, 0, 0);
 
-    inv_cmd_response = (dev->type & FLAG_PS2_KBD) ? 0xfe : 0xfa;
+    inv_cmd_response = keyboard_at_has_ps2_commands(dev) ? 0xfe : 0xfa;
 
     is_special = 0;
 
@@ -6206,7 +6259,7 @@ keyboard_at_close(void *priv)
 
     SavedKbd = NULL;
 
-    free(dev);
+    kbc_at_dev_close(dev);
 }
 
 static const device_config_t keyboard_at_config[] = {
@@ -6220,12 +6273,12 @@ static const device_config_t keyboard_at_config[] = {
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = {
-            { .description = "84",          .value = KBD_84_KEY  },
-            { .description = "101 (ANSI)",  .value = KBD_101_KEY },
-            { .description = "102 (ISO)",   .value = KBD_102_KEY },
-            { .description = "106 (JIS)",   .value = KBD_JIS     },
-            { .description = "103 (KSC)",   .value = KBD_KSC     },
-            { .description = "104 (ABNT2)", .value = KBD_ABNT2   }
+            { .description = "84 (Model F)", .value = KBD_84_KEY  },
+            { .description = "101 (ANSI)",   .value = KBD_101_KEY },
+            { .description = "102 (ISO)",    .value = KBD_102_KEY },
+            { .description = "106 (JIS)",    .value = KBD_JIS     },
+            { .description = "103 (KSC)",    .value = KBD_KSC     },
+            { .description = "104 (ABNT2)",  .value = KBD_ABNT2   }
         },
         .bios           = { { 0 } }
     },
@@ -6306,7 +6359,21 @@ const device_t keyboard_ps55_device = {
     .name          = "PS/55 Keyboard",
     .internal_name = "keyboard_ps55",
     .flags         = DEVICE_AT_KBC | DEVICE_PS2_KBC,
-    .local         = FLAG_PS2_KBD | KBD_JIS,
+    .local         = FLAG_PS2_KBD | FLAG_PS55_KBD | KBD_JIS,
+    .init          = keyboard_at_init,
+    .close         = keyboard_at_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t keyboard_lk250_device = {
+    .name          = "DEC LK250 Keyboard",
+    .internal_name = "keyboard_lk250",
+    .flags         = DEVICE_AT_KBC,
+    .local         = FLAG_LK250_KBD | KBD_102_KEY,
     .init          = keyboard_at_init,
     .close         = keyboard_at_close,
     .reset         = NULL,

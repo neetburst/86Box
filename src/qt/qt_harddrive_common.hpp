@@ -15,11 +15,20 @@ namespace Harddrives {
 void                        populateBuses(QAbstractItemModel *model);
 void                        populateCDROMBuses(QAbstractItemModel *model);
 void                        populateRemovableBuses(QAbstractItemModel *model);
-void                        populateBusChannels(QAbstractItemModel *model, int bus, SettingsBusTracking *sbt = nullptr);
-void                        populateSpeeds(QAbstractItemModel *model, SettingsCompleter *sc, int bus);
+/* lptBridges: on bus LPT, list each port once per bridge (LptBridgesHdd),
+   or once per bridge a CD-ROM drive can sit behind (LptBridgesCdrom). */
+enum { LptBridgesNone = 0, LptBridgesHdd = 1, LptBridgesCdrom = 2 };
+void                        populateBusChannels(QAbstractItemModel *model, int bus, SettingsBusTracking *sbt = nullptr, int lptBridges = LptBridgesNone);
+/* Hard disks on bus LPT: one channel per port and bridge, port | bridge << 2. */
+QString                     lptBridgeName(int bridge);
+bool                        lptPortEnabled(int port);
+void                        populateSpeeds(QAbstractItemModel *model, SettingsCompleter *sc, int bus, int channel = -1);
+const char                 *scsiBusOwnerInternalName(int channel);
 QString                     BusChannelName(uint8_t bus, uint8_t channel);
 int                         idePlan(bus_owner_t *owners, ide_conflict_t *conflicts = nullptr, int *conflictCount = nullptr);
 int                         scsiPlan(bus_owner_t *owners);
+/* The controller of an MFM/RLL, XTA or ESDI bus; the return is 1 with one, else 0. */
+int                         hdcPlan(bus_owner_t *owner, int bus);
 QString                     ownerName(int bus, const bus_owner_t *owners, int count,
                                       const ide_conflict_t *conflicts = nullptr, int conflictCount = 0);
 QString                     conflictText(int index, const bus_owner_t *owners, int count,

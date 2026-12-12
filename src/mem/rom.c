@@ -1080,9 +1080,14 @@ bios_load_intel(const char *fn1, const char *fn2, const int sz, const int invert
         rom_log("BIOS: File \"%s\" found\n", fn2);
 
         fseek(f, 0, SEEK_END);
-        const uint32_t bb_size = ftell(f);
+        uint32_t bb_size = ftell(f);
 
         fclose(f);
+
+        /* Some boot block files (.BBO) carry the same header as the rest of the
+           split image, while the data itself is always a multiple of 4 KB. */
+        const uint32_t bb_offs = bb_size & 0x00000fff;
+        bb_size -= bb_offs;
 
         if (!bios_only && (bb_size > 0)) {
             /* Move all the other blocks to make space for the boot block if needed. */
@@ -1090,7 +1095,7 @@ bios_load_intel(const char *fn1, const char *fn2, const int sz, const int invert
                 memmove(&(rom[(i << 16) - bb_size]), &(rom[i << 16]), 0x00010000);
 
             const uint32_t xor = invert ? 0x00010000 : 0x00000000;
-            ret = ret && bios_load_aux_linear(fn2, (0x00100000 - bb_size) ^ xor, bb_size, 0x00000000);
+            ret = ret && bios_load_aux_linear(fn2, (0x00100000 - bb_size) ^ xor, bb_size, bb_offs);
             if (ret == 0) {
                 rom_log("BIOS: Failed to load boot block file \"%s\"\n", fn2);
                 return 0;
@@ -1134,6 +1139,30 @@ rom_init(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, int off, u
                     rom->rom, flags | MEM_MAPPING_ROM_WS, rom);
 
     return 0;
+}
+
+int
+rom_init_data(rom_t *rom, const uint8_t *data, uint32_t addr, int sz, int mask, uint32_t flags)
+{
+	if (data == NULL)
+		return (-1);
+
+	/* Copy the caller's image instead of loading a file. */
+	rom->rom = calloc(1, sz);
+	if (rom->rom == NULL)
+		return (-1);
+	memcpy(rom->rom, data, sz);
+
+	rom->sz   = sz;
+	rom->mask = mask;
+
+	mem_mapping_add(&rom->mapping,
+	                addr, sz,
+	                rom_read, rom_readw, rom_readl,
+	                NULL, NULL, NULL,
+	                rom->rom, flags | MEM_MAPPING_ROM_WS, rom);
+
+	return 0;
 }
 
 int

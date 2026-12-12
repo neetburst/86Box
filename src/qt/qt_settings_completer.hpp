@@ -2,6 +2,7 @@
 #define QT_SETTINGS_COMPLETER
 
 #include <QWidget>
+#include <QPointer>
 #include <QComboBox>
 #include <QCompleter>
 #include <QLineEdit>
@@ -23,13 +24,12 @@ public:
     void removeRows();
 
 private:
-    QComboBox *         comboBoxMain = nullptr;
-    QComboBox *         comboBoxSort = nullptr;
+    QPointer<QComboBox> comboBoxMain;
+    QPointer<QComboBox> comboBoxSort;
+    QSizePolicy::Policy horizontalSizePolicy = QSizePolicy::Preferred;
 
     QCompleter *        completer    = nullptr;
     QStandardItemModel *model        = nullptr;
-
-    int                 rows         = 0;
 
     /* Rows added since the model was last filled; they go in together. */
     QList<QStandardItem *> pending;
@@ -37,6 +37,7 @@ private:
     bool                eventFilter(QObject *watched, QEvent *event);
     void                addRow(QString name, QString alias, int special, int id);
     void                flush();
+    void                updateSizePolicy();
 };
 
 #endif // QT_SETTINGS_COMPLETER

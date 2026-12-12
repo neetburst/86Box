@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-05-29 08:39+0000\n"
-"Last-Translator: Alexander Babikov <lemondrops358@gmail.com>\n"
+"PO-Revision-Date: 2026-12-10 15:24+0000\n"
+"Last-Translator: Broifonn_9 <molodchina812@gmail.com>\n"
 "Language-Team: Ukrainian <https://weblate.86box.net/projects/86box/86box/uk/>"
 "\n"
 "Language: uk-UA\n"
@@ -50,10 +50,13 @@ msgstr "&Вигляд"
 msgid "&Hide status bar"
 msgstr "&Приховати рядок стану"
 
+msgid "Show US&B activity"
+msgstr "Показати активність &USB"
+
 msgid "Hide &toolbar"
 msgstr "&Приховати панель інструментів"
 
-msgid "&Resizeable window"
+msgid "&Resizable window"
 msgstr "&Змінний розмір вікна"
 
 msgid "R&emember size && position"
@@ -83,6 +86,9 @@ msgstr "&Вказати розміри…"
 msgid "Force &4:3 display ratio"
 msgstr "Встановити відношення сторін &4:3"
 
+msgid "Force &machine display ratio"
+msgstr "Примусити співвідношення сторін дисплея"
+
 msgid "Force &%1:%2 display ratio"
 msgstr "Встановити відношення сторін &%1:%2"
 
@@ -92,32 +98,8 @@ msgstr "&Масштаб вікна"
 msgid "&0.5x"
 msgstr "&0,5x"
 
-msgid "&1x"
-msgstr "&1x"
-
 msgid "1.&5x"
 msgstr "1,&5x"
-
-msgid "&2x"
-msgstr "&2x"
-
-msgid "&3x"
-msgstr "&3x"
-
-msgid "&4x"
-msgstr "&4x"
-
-msgid "&5x"
-msgstr "&5x"
-
-msgid "&6x"
-msgstr "&6x"
-
-msgid "&7x"
-msgstr "&7x"
-
-msgid "&8x"
-msgstr "&8x"
 
 msgid "Fi&lter method"
 msgstr "Метод фільтрації"
@@ -151,6 +133,15 @@ msgstr "&Цілісночисленне масштабування"
 
 msgid "4:&3 Integer scale"
 msgstr "Цілісночисленне масштабування 4:&3"
+
+msgid "&Center"
+msgstr "По ц&ентру"
+
+msgid "4:3 Cen&ter"
+msgstr "По цен&тру, 4:3"
+
+msgid "4:3 Integer scale (&vertical)"
+msgstr "Цілісночисленне масштабування 4:3 (&вертикально)"
 
 msgid "Inverted VGA monitor"
 msgstr "Інвертувати кольори VGA"
@@ -190,6 +181,152 @@ msgstr "Вильоти розгортки"
 
 msgid "Change contrast for monochrome display"
 msgstr "Змінити контрастність монохромного дисплея"
+
+msgid "Disable pixel and line doubling"
+msgstr "Вимкнути подвоєння пікселів та рядків"
+
+msgid "Video capture card:"
+msgstr "Карта відеозахоплення:"
+
+msgid "Video input"
+msgstr "Вхід відео"
+
+msgid "Source:"
+msgstr "Джерело:"
+
+msgid "Field standard:"
+msgstr "Стандарт поля:"
+
+msgid "RF channel:"
+msgstr "RF-канал:"
+
+msgid "The channel TV tuners receive the video input on, as an RF modulator of the standard's region would output it, when no TV stations are set up."
+msgstr ""
+"Канал, на якому ТВ-тюнери приймають відеосигнал так, як це зробив би "
+"радіочастотний (РЧ) модулятор, що відповідає стандарту регіону, за умови, що "
+"ТВ-станцій не налаштовано."
+
+msgid "Aspect ratio:"
+msgstr "Співвідношення сторін:"
+
+msgid "How pictures from images, video files and streams are fitted into the 4:3 video frame."
+msgstr ""
+"Як зображення із зображень, відеофайлів та потоків вписуються у відеокадр "
+"4:3."
+
+msgid "Letterbox"
+msgstr "Чорні смуги"
+
+msgid "Stretch to 4:3"
+msgstr "Розтягнути до 4:3"
+
+msgid "Stretch to 16:9 with letterbox"
+msgstr "Розтягнути до 16:9 з чорними смугами"
+
+msgid "Image file:"
+msgstr "Файл образу:"
+
+msgid "Video file:"
+msgstr "Відеофайл:"
+
+msgid "Stream URL:"
+msgstr "URL-адреса потоку:"
+
+msgid "TV stations:"
+msgstr "ТВ-станції:"
+
+msgid "TV Stations…"
+msgstr "ТВ-станції…"
+
+msgid "Test pattern"
+msgstr "Тестова таблиця"
+
+msgid "Image"
+msgstr "Образ"
+
+msgid "Local video"
+msgstr "Локальне відео"
+
+msgid "Raw YUYV file"
+msgstr "Файл YUYV (необроблений)"
+
+msgid "NTSC-Japan (NTSC-M-JP)"
+msgstr "NTSC-Japan (NTSC-M-JP)"
+
+msgid "%1 (%L2 fields/s)"
+msgstr "%1 (%L2 полів/с)"
+
+msgid "Images"
+msgstr "Образи"
+
+msgid "Virtual TV stations received by emulated TV tuners,\nsuch as the ones on the 3dfx Voodoo3 3500 TV and Bt848 cards."
+msgstr ""
+"Віртуальні ТВ-станції, що приймаються емульованими ТВ-тюнерами,\n"
+"як на відеокарті 3dfx Voodoo3 3500 TV або платі Bt848."
+
+msgid "Raw YUYV video"
+msgstr "Необроблене відео YUYV"
+
+msgid "Video files"
+msgstr "Відеофайли"
+
+msgid "Channel %1"
+msgstr "Канал %1"
+
+msgid "Cable %1"
+msgstr "Кабель %1"
+
+msgid "TV Stations"
+msgstr "ТВ-станції"
+
+msgid "Stations broadcast to the emulated TV tuners of this machine, on the channels of the video standard set in the video input settings. Video files and network streams are decoded with FFmpeg. With no stations, the video input is broadcast on its RF channel."
+msgstr ""
+"Станції, що здійснюють мовлення на емульовані ТВ-тюнери цієї машини, на "
+"каналах того відеостандарту, що вказаний в налаштуванні відеовходу. "
+"Відеофайли та потоки з мережи декодуються FFmpeg. Без станцій відеовхід буде "
+"транслюватиметься через свій РЧ-канал."
+
+msgid "%1 (not in this standard)"
+msgstr "%1 (не того стандарту)"
+
+msgid "Video file"
+msgstr "Відеофайл"
+
+msgid "Image file"
+msgstr "Файл образу"
+
+msgid "Color bars, or #RRGGBB for a plain color"
+msgstr "Кольорові смуги або значення #RRGGBB для суцільного кольору"
+
+msgid "The video input set in the display settings"
+msgstr "Заданий у налаштуванні дисплея відеовіхд"
+
+msgid "Select image"
+msgstr "Вибрати образ"
+
+msgid "Select video file"
+msgstr "Вибрати відеофайл"
+
+msgid "Two stations are on %1. Give each station its own channel."
+msgstr ""
+"На каналі %1 розташовано дві станції. Призначте кожній станції власний канал."
+
+msgid "%1 and %2 are on the same frequency. Give each station its own frequency."
+msgstr ""
+"%1 та %2 знаходяться на одній частоті. Призначте кожній станції власну "
+"частоту."
+
+msgid "The station on %1 has nothing to broadcast. Choose its file, stream or image."
+msgstr ""
+"Станції на каналі %1 нічого транслювати. Оберіть файл, поток або зображення."
+
+msgid "The test pattern on %1 takes a color as #RRGGBB, or nothing for color bars."
+msgstr ""
+"Тестова таблиця на каналі %1 приймає колір у форматі #RRGGBB або кольорових "
+"смуг, якщо значення не вказано."
+
+msgid "The station on %1: %2"
+msgstr "Станція на %1: %2"
 
 msgid "&Media"
 msgstr "&Носії"
@@ -236,11 +373,44 @@ msgstr "&Звук"
 msgid "&Preferences…"
 msgstr "&Параметри…"
 
-msgid "Enable &Discord integration"
-msgstr "Увімкнути інтеграцію &Discord"
-
 msgid "Sound &gain…"
 msgstr "&Посилення звуку…"
+
+msgid "M&IDI output device"
+msgstr "Пристрій виводу M&IDI"
+
+msgid "Restart &device"
+msgstr "Перезавантажити пр&истрій"
+
+msgid "Send MIDI &command"
+msgstr "Відправити &команду MIDI"
+
+msgid "&GM System On"
+msgstr "Вмикнути систему &GM"
+
+msgid "G&S Reset"
+msgstr "Перезавантажити G&S"
+
+msgid "&XG System On"
+msgstr "Вмикнути систему &XG"
+
+msgid "&MT-32 Reset"
+msgstr "Перезавантажити &MT-32"
+
+msgid "All &notes off"
+msgstr "&Вимкнути усі ноти"
+
+msgid "Show MIDI &LCD"
+msgstr "Показати &LCD-екран MIDI"
+
+msgid "MIDI LCD"
+msgstr "LCD-екран MIDI"
+
+msgid "Always on &top"
+msgstr "Завжди з&верху"
+
+msgid "&Close"
+msgstr "З&акрити"
 
 msgid "Begin trace"
 msgstr "Почати трасування"
@@ -296,8 +466,8 @@ msgstr "&Пустий"
 msgid "Reload previous image"
 msgstr "Знову завантажити попередній образ"
 
-msgid "&Folder…"
-msgstr "&Тека…"
+msgid "Mount &folder…"
+msgstr "Змонтувати &теку…"
 
 msgid "Preferences"
 msgstr "Параметри"
@@ -307,6 +477,12 @@ msgstr "Посилення звуку"
 
 msgid "New Image"
 msgstr "Новий образ"
+
+msgid "Removable disk type:"
+msgstr "Тип знімного диска:"
+
+msgid "MO type:"
+msgstr "Тип магнитооптичного диска:"
 
 msgid "Settings"
 msgstr "Налаштування"
@@ -336,7 +512,7 @@ msgid "Disk size:"
 msgstr "Розмір диска:"
 
 msgid "RPM mode:"
-msgstr "RPM режим:"
+msgstr "RPM-режим:"
 
 msgid "Progress:"
 msgstr "Прогрес:"
@@ -378,10 +554,10 @@ msgid "Miscellaneous"
 msgstr "Різне"
 
 msgid "Machine:"
-msgstr "Системна плата:"
+msgstr "Плата:"
 
 msgid "Configure"
-msgstr "Налаштування"
+msgstr "Конфігурація"
 
 msgid "CPU:"
 msgstr "ЦП:"
@@ -401,6 +577,14 @@ msgstr "%1 МГц"
 msgid "FPU:"
 msgstr "FPU:"
 
+msgid "Weitek WTL 3167/4167 coprocessor"
+msgstr "Співпроцесор Weitek WTL 3167/4167"
+
+msgid "Memory-mapped floating-point coprocessor at C0000000h for compatible 386/486 software."
+msgstr ""
+"Прив'язаний до пам'яті у C0000000h співпроцесор для операцій із плаваючою "
+"комою для програмного обладнання, сумісного з процесорами 386/486."
+
 msgid "Internal"
 msgstr "Вбудований"
 
@@ -410,20 +594,47 @@ msgstr "Цикли очікування:"
 msgid "MB"
 msgstr "МБ"
 
+msgid "GB"
+msgstr "ГБ"
+
+msgid "%1 MB"
+msgstr "%1 МБ"
+
+msgid "%1 GB"
+msgstr "%1 ГБ"
+
 msgid "Memory:"
 msgstr "Пам'ять:"
 
-msgid "Time synchronization"
-msgstr "Синхронізація часу"
+msgid "Synchronize with host clock"
+msgstr "Синхронізувати з системним годинником"
 
-msgid "Disabled"
-msgstr "Відключити"
+msgid "Time zone:"
+msgstr "Часовий пояс:"
 
-msgid "Enabled (local time)"
-msgstr "Увімкнути (місцеве)"
+msgid "Local"
+msgstr "Місцевий"
 
-msgid "Enabled (UTC)"
-msgstr "Увімкнути (UTC)"
+msgid "UTC"
+msgstr "UTC"
+
+msgid "Date:"
+msgstr "Дата:"
+
+msgid "Match the host"
+msgstr "Відповідати системній"
+
+msgid "Offset the year by:"
+msgstr "Змістити рік до:"
+
+msgid "(currently %1)"
+msgstr "(наразі %1)"
+
+msgid "Always use the year:"
+msgstr "Завжди використовувати рік:"
+
+msgid "Do not synchronize the date"
+msgstr "Не синхронізувати дату"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
 msgstr "Використовувати інтерпретатор 486 для процесорів 286 і 386"
@@ -431,23 +642,26 @@ msgstr "Використовувати інтерпретатор 486 для п�
 msgid "Dynamic recompiler"
 msgstr "Динамічний рекомпілятор"
 
-msgid "Accurate FPU environment on the dynamic recompiler"
-msgstr ""
+msgid "Dynamic recompiler is active"
+msgstr "Динамічний рекомпілятор активний"
 
-msgid "CPU frame size"
-msgstr "Розмір кадру ЦП"
+msgid "Dynamic recompiler is inactive"
+msgstr "Динамічний рекомпілятор неактивний"
 
-msgid "Larger frames (less smooth)"
-msgstr "Великі кадри (менш плавні)"
-
-msgid "Smaller frames (smoother)"
-msgstr "Менші кадри (більш плавні)"
+msgid "Debug registers on 486 and later processors"
+msgstr "Налагоджувальні регістри на процесорах 486 та пізніше"
 
 msgid "Video:"
 msgstr "Відеокарта:"
 
 msgid "Video #2:"
 msgstr "Відеокарта 2:"
+
+msgid "Video #3:"
+msgstr "Відеокарта 3:"
+
+msgid "Video #4:"
+msgstr "Відеокарта 4:"
 
 msgid "Monitor"
 msgstr "Монітор"
@@ -462,7 +676,10 @@ msgid "XGA Graphics"
 msgstr "Прискорювач XGA"
 
 msgid "IBM PS/55 Display Adapter Graphics"
-msgstr "IBM PS/55 Display Adapter Graphics"
+msgstr "Плата IBM PS/55 Display Adapter Graphics"
+
+msgid "PowerVR PCX1/PCX2 Graphics"
+msgstr "Прискорювач PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -472,6 +689,18 @@ msgstr "Voodoo:"
 
 msgid "Keyboard:"
 msgstr "Клавіатура:"
+
+msgid "Key repeat:"
+msgstr "Повторення клавіш:"
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+"Чи повинні утримувані клавіші повторюватися відповідно до того, як вони "
+"повторюються на емульованій клавіатурі у часі емуляції, чи так, як їх "
+"надсилає механізм повтору клавіш основної системи."
+
+msgid "Emulated keyboard"
+msgstr "Емульована клавіатура"
 
 msgid "Keyboard"
 msgstr "Клавіатура"
@@ -486,16 +715,16 @@ msgid "&Mouse"
 msgstr "&Миша"
 
 msgid "Tablet:"
-msgstr ""
+msgstr "Планшет:"
 
 msgid "Tablet"
-msgstr ""
+msgstr "Планшет"
 
 msgid "&Tablet"
-msgstr ""
+msgstr "&Планшет"
 
 msgid "Tablet (&Crosshair)"
-msgstr ""
+msgstr "Планшет (&Crosshair)"
 
 msgid "Joystick:"
 msgstr "Джойстик:"
@@ -545,11 +774,87 @@ msgstr "FLOAT32 звук"
 msgid "FM synth driver:"
 msgstr "Драйвер FM-синтезатора:"
 
+msgid "C/MS synth driver:"
+msgstr "Драйвер синтезатора C/MS:"
+
 msgid "Nuked (more accurate)"
-msgstr "Nuked (більш точний)"
+msgstr "Nuked (точніший)"
 
 msgid "YMFM (faster)"
 msgstr "YMFM (швидший)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (точніший)"
+
+msgid "Legacy"
+msgstr "Застарілий"
+
+msgid "FM Radio Stations"
+msgstr "Радіостанції FM"
+
+msgid "Stations broadcast to the emulated FM tuners of this machine. Audio files and network streams are decoded with FFmpeg (set in the video input settings)."
+msgstr ""
+"Станції здійснюють мовлення на емульовані FM-тюнери ціє машини. Аудіофайли "
+"та мережеві потоки декодуються FFmpeg (налаштовується в параметрах "
+"відеовходу)."
+
+msgid "Frequency (MHz)"
+msgstr "Частота (МГц)"
+
+msgid "Program"
+msgstr "Програма"
+
+msgid "Stereo"
+msgstr "Стерео"
+
+msgid "&Add"
+msgstr "&Додати"
+
+msgid "Audio file"
+msgstr "Аудіофайл"
+
+msgid "Network stream"
+msgstr "Мережевий потік"
+
+msgid "Video input audio"
+msgstr "Аудіо відеовходу"
+
+msgid "Test tone"
+msgstr "Тестовий тон"
+
+msgid "Audio or video file"
+msgstr "Аудіо- або відеофайл"
+
+msgid "Stream URL (http://, https://, rtp://…)"
+msgstr "URL-адреса потоку (http://, https://, rtp://…)"
+
+msgid "Audio of the video input set in the display settings"
+msgstr "Аудіо відеовходу, заданого в налаштуванні дисплея"
+
+msgid "Tone frequency in Hz (1000 if empty)"
+msgstr "Частота тону в Гц (1000, якщо не вказано)"
+
+msgid "Select audio file"
+msgstr "Вибрати аудіофайл"
+
+msgid "Two stations are on %1 MHz. Give each station its own frequency."
+msgstr ""
+"Дві станції знаходяться на частоті %1 МГц. Призначте кожній станції свою "
+"частоту."
+
+msgid "The station on %1 MHz has no file or stream to play."
+msgstr "Станція на частоті %1 МГц не має файлу або потоку для відтворення."
+
+msgid "FM radio stations:"
+msgstr "Радіостанції FM:"
+
+msgid "FM Radio…"
+msgstr "FM-радіо…"
+
+msgid "Virtual FM radio stations received by emulated FM tuners,\nsuch as the one on the 3dfx Voodoo3 3500 TV (NTSC)."
+msgstr ""
+"Віртуальні FM-радіостанції, що приймаються емульованими FM-тюнерами,\n"
+"наприклад, таким, як у відеокарти 3dfx Voodoo3 3500 TV (NTSC)."
 
 msgid "Internal LPT ECP DMA:"
 msgstr "DMA ECP вбудованого LPT:"
@@ -569,40 +874,40 @@ msgstr "Інтерфейс MKE/Panasonic"
 msgid "MKE/Panasonic interface (Creative)"
 msgstr "Інтерфейс MKE/Panasonic (Creative)"
 
-msgid "IDE Controller"
+msgid "IDE controller"
 msgstr "Контролер IDE"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "Контролер IDE (двоканальний)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "Контролер IDE PC/AT"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "Контролер IDE PC/AT (двоканальний)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "PC/AT XTIDE (лише первинний канал)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "PS/2 AT XTIDE (1.1.5) (лише первинний канал)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (третинний і четвертинний)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (третинний і четвертинний)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (третинний і четвертинний)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "Контролер McIDE"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Третинний контролер IDE"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Четвертинний контролер IDE"
 
 msgid "Hard disk controllers"
@@ -625,6 +930,14 @@ msgstr "Контролер 4:"
 
 msgid "Cassette"
 msgstr "Касета"
+
+msgid "Turbo IDE"
+msgstr "Turbo-IDE"
+
+msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
+msgstr ""
+"Прибирає ліміт швидкості режиму передачі даних IDE. Таймінги жорстких дисків "
+"та дисководів CD-ROM залишаються чинними."
 
 msgid "Hard disks:"
 msgstr "Жорсткі диски:"
@@ -649,6 +962,32 @@ msgstr "Шина:"
 
 msgid "Channel:"
 msgstr "Канал:"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (на платі)"
+
+msgid "(none)"
+msgstr "(немає)"
+
+msgid "Onboard"
+msgstr "На платі"
+
+msgid "%1: no free channels"
+msgstr "%1: нема вільних каналів"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: використані канали %2"
+
+msgid "IDE Conflict"
+msgstr "Конфлікт IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr ""
+"Даним контролерам IDE потрібні канали, які вже зайняті іншим пристроєм, тому "
+"вони не працюватимуть:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Ви все одно хочете зберегти конфігурацію?"
 
 msgid "ID:"
 msgstr "ID:"
@@ -714,7 +1053,7 @@ msgid "3.5\" 2.88M 300/360 RPM"
 msgstr "3,5\" 2,88M 300/360 RPM"
 
 msgid "Turbo timings"
-msgstr "Турбо таймінги"
+msgstr "Турбо-таймінги"
 
 msgid "Check BPB"
 msgstr "Перевіряти BPB"
@@ -728,6 +1067,9 @@ msgstr "CD-ROM:"
 msgid "MO drives"
 msgstr "Магнітооптичні дисководи"
 
+msgid "MD DATA drives"
+msgstr "Дисководи MD DATA"
+
 msgid "MO:"
 msgstr "Дисководи MO:"
 
@@ -738,19 +1080,19 @@ msgid "Removable disks:"
 msgstr "Знімні диски:"
 
 msgid "Tape drives"
-msgstr "Стрімери"
+msgstr "Стрічкові накопичувачі"
 
 msgid "Tape drives:"
-msgstr "Стрімери:"
+msgstr "Стрічкові накопичувачі:"
 
 msgid "ISA RTC:"
 msgstr "ISA RTC:"
 
-msgid "ISA Memory Expansion"
-msgstr "Карта розширення пам'яті (ISA)"
+msgid "ISA/MCA Memory Expansion"
+msgstr "Карта розширення пам'яті (ISA/MCA)"
 
 msgid "ISA ROM Cards"
-msgstr "Карти ПЗУ ISA"
+msgstr "Карти ПЗП ISA"
 
 msgid "Card 1:"
 msgstr "Карта 1:"
@@ -765,13 +1107,36 @@ msgid "Card 4:"
 msgstr "Карта 4:"
 
 msgid "Generic ISA ROM Board"
-msgstr "Стандартна плата ПЗУ ISA"
+msgstr "Стандартна плата ПЗП ISA"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr ""
+"Пристроїв не знайдено. Переконайтеся, що VT-d або IOMMU увімкнено на вашій "
+"системі."
+
+msgid "Custom ROM:"
+msgstr "Власний ПЗП:"
+
+msgid "Group"
+msgstr "Група"
+
+msgid "Location"
+msgstr "Місцезнаходження"
+
+msgid "Name"
+msgstr "Назва"
+
+msgid "ROM images"
+msgstr "Образи ПЗП"
+
+msgid "Unknown device"
+msgstr "Невідомий пристрій"
 
 msgid "Generic Dual ISA ROM Board"
-msgstr "Стандартна плата на 2 ПЗУ ISA"
+msgstr "Стандартна плата на 2 ПЗП ISA"
 
 msgid "Generic Quad ISA ROM Board"
-msgstr "Стандартна плата на 4 ПЗУ ISA"
+msgstr "Стандартна плата на 4 ПЗП ISA"
 
 msgid "ISABugger device"
 msgstr "Пристрій ISABugger"
@@ -786,7 +1151,7 @@ msgid "Fatal error"
 msgstr "Непереробна помилка"
 
 msgid " - PAUSED"
-msgstr " - ПРИЗУПИНЕННЯ"
+msgstr " - ЗУПИНЕНО"
 
 msgid "Speed"
 msgstr "Швидкість"
@@ -813,10 +1178,17 @@ msgid "Image %1"
 msgstr "Образ %1"
 
 msgid "%1 could not find any usable ROM images.\n\nPlease <a href=\"%2\">download</a> a ROM set and extract it into the \"roms\" directory."
-msgstr "%1 не зміг знайти жодного відповідного для використання файлу з ПЗУ.\n\nБудь ласка <a href=\"%2\">завантажте</a> набір ПЗУ і витягніть його в каталог «roms»."
+msgstr ""
+"%1 не зміг знайти жодного відповідного для використання файлу з ПЗП.\n"
+"\n"
+"Будь ласка <a href=\"%2\">завантажте</a> набір ПЗП і витягніть його в "
+"каталог «roms»."
 
 msgid "(empty)"
 msgstr "(порожньо)"
+
+msgid "(not available)"
+msgstr "(недоступно)"
 
 msgid "All files"
 msgstr "Всі файли"
@@ -840,13 +1212,19 @@ msgid "Surface images"
 msgstr "Образ поверхні"
 
 msgid "Machine \"%s\" is not available due to missing ROMs in the roms/machines directory. Switching to an available machine."
-msgstr "Системна плата «%s» недоступна через відсутність файлу її ПЗУ в каталозі roms/machines. Переключення на доступну системну плату."
+msgstr ""
+"Плата «%s» недоступна через відсутність файлу її ПЗУ в каталозі roms/"
+"machines. Переключення на доступну плату."
 
 msgid "Video card \"%s\" is not available due to missing ROMs in the roms/video directory. Switching to an available video card."
-msgstr "Відеокарта «%s» недоступна через відсутність файлу її ПЗУ в каталозі roms/video. Переключення на доступну відеокарту."
+msgstr ""
+"Відеокарта «%s» недоступна через відсутність файлу її ПЗП в каталозі roms/"
+"video. Переключення на доступну відеокарту."
 
 msgid "Device \"%s\" is not available due to missing ROMs. Ignoring the device."
-msgstr "Пристрій «%s» недоступний через відсутність файлу його ПЗУ. Ігнорування пристрою."
+msgstr ""
+"Пристрій «%s» недоступний через відсутність файлу його ПЗП. Ігнорування "
+"пристрою."
 
 msgid "Machine"
 msgstr "Комп'ютер"
@@ -858,19 +1236,28 @@ msgid "Input devices"
 msgstr "Пристрій введення"
 
 msgid "Input &device"
-msgstr ""
+msgstr "Пристрій &введення"
 
 msgid "Sound"
 msgstr "Звук"
 
+msgid "%1 (not detected)"
+msgstr "%1 (не виявлено)"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Гц (основна система зробить передискретизацію)"
+
 msgid "Network"
 msgstr "Мережа"
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Отримувати IPv4 й ARP як 802.3 LLC/SNAP"
 
 msgid "Ports (COM & LPT)"
 msgstr "Порти (COM и LPT)"
 
 msgid "Port"
-msgstr ""
+msgstr "Порт"
 
 msgid "Ports"
 msgstr "Порти"
@@ -935,17 +1322,75 @@ msgstr "Інші знімні при-ої"
 msgid "Other peripherals"
 msgstr "Інша периферія"
 
+msgid "CompactFlash: %1 (write-protected)"
+msgstr "CompactFlash: %1 (захищений від запису)"
+
+msgid "CompactFlash: %1"
+msgstr "CompactFlash: %1"
+
+msgid "Empty (take the card out)"
+msgstr "Спорожнити (вийняти картку)"
+
+msgid "CompactFlash"
+msgstr "CompactFlash"
+
+msgid "&New CompactFlash card…"
+msgstr "&Нова карта CompactFlash…"
+
+msgid "New CompactFlash card"
+msgstr "Нова картка CompactFlash"
+
+msgid "Insert CompactFlash card"
+msgstr "Вставити картку CompactFlash"
+
+msgid "&Remove CompactFlash card"
+msgstr "&Вийняти картку CompactFlash"
+
+msgid "Could not use %1 as a CompactFlash image."
+msgstr "Не вдалося використати %1 як образ картки CompactFlash."
+
+msgid "PCMCIA"
+msgstr "PCMCIA"
+
+msgid "PC Card controller (Cirrus Logic CL-PD6722, ISA, ports 3E0h-3E1h)"
+msgstr "Контролер PC Card (Cirrus Logic CL-PD6722, ISA, порти 3E0h-3E1h)"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller with two sockets, as found in laptops and on PC Card adapter cards.\nDOS card and socket services, Windows 95/98 and Linux (i82365) find it."
+msgstr ""
+"Контролер PC Card (PCMCIA), сумісний з Intel 82365SL і оснащений двома "
+"слотами; зустрічаються в ноутбуках, а також на адаптерах PC Card.\n"
+"Він розпізнається службами роботи з картами та слотами в DOS, а також у "
+"Windows 95/98 і Linux (драйвер i82365)."
+
+msgid "Network:"
+msgstr "Мережа:"
+
+msgid "Socket %1"
+msgstr "Слот %1"
+
+msgid "Socket %1: %2"
+msgstr "Слот %1: %2"
+
 msgid "Other devices"
 msgstr "Інші пристрої"
 
 msgid "Click to capture mouse"
-msgstr "Клацніть мишею для захвату курсора"
+msgstr "Клацніть мишею, щоб захопити курсор"
+
+msgid "Click to capture input"
+msgstr "Клацніть мишею, щоб захопити введення"
 
 msgid "Press %1 to release mouse"
 msgstr "Натисніть %1, щоб звільнити курсор"
 
+msgid "Press %1 to release input"
+msgstr "Натисніть %1, щоб звільнити введення"
+
 msgid "Press %1 or middle button to release mouse"
 msgstr "Натисніть %1 або середню кнопку миші, щоб звільнити курсор"
+
+msgid "Press %1 or side button to release mouse"
+msgstr "Натисніть %1 або бічну кнопку миші, щоб звільнити курсор"
 
 msgid "Bus"
 msgstr "Шина"
@@ -1062,7 +1507,7 @@ msgid "Thrustmaster Formula T1/T2 without adapter"
 msgstr "Thrustmaster Formula T1/T2 без адаптера"
 
 msgid "None"
-msgstr "Ні"
+msgstr "Немає"
 
 msgid "%1 MB (CHS: %2, %3, %4)"
 msgstr "%1 МБ (CHS: %2, %3, %4)"
@@ -1100,11 +1545,43 @@ msgstr "&Магнітооптичний %1 (%2): %3"
 msgid "MO images"
 msgstr "Образи магнітооптичних дисків"
 
+msgid "MD DATA images"
+msgstr "Образи дисків MD DATA"
+
+msgid "&MD DATA %1 (%2): %3"
+msgstr "&MD DATA %1 (%2): %3"
+
+msgid "MD DATA %1 (%2): %3"
+msgstr "MD DATA %1 (%2): %3"
+
 msgid "Welcome to 86Box!"
-msgstr "Ласкаво просимо в 86Box!"
+msgstr "Ласкаво просимо до 86Box!"
 
 msgid "Internal device"
 msgstr "Вбудований пристрій"
+
+msgid "Do not touch unless you know what you're doing."
+msgstr "Не змінюйте параметри, якщо не знаєте, що робите."
+
+msgid "Clear a switch to use the corresponding datasheet behavior."
+msgstr ""
+"Скиньте перемикач, щоб застосувати поведінку, описану у відповідному "
+"технічному описі."
+
+msgid "I know what I'm doing"
+msgstr "Я знаю, що роблю"
+
+msgid "Driver compatibility"
+msgstr "Сумісність з параметрами"
+
+msgid "Advanced settings differ from their defaults."
+msgstr "Розширені налаштування відрізняються від таких за замовчуванням."
+
+msgid "NEC PC-9872 mouse"
+msgstr "Миша NEC PC-9872"
+
+msgid "External"
+msgstr "Зовнішній пристрій"
 
 msgid "&File"
 msgstr "&Файл"
@@ -1125,7 +1602,109 @@ msgid "Exit"
 msgstr "Вихід"
 
 msgid "No ROMs found"
-msgstr "ПЗУ не знайдені"
+msgstr "ПЗП не знайдені"
+
+msgid "Unsupported Hardware"
+msgstr "Непідтримуване апаратне обладнання"
+
+msgid "Hardware in this machine profile is not supported by this current build of 86Box."
+msgstr ""
+"Апаратне обладнання у профілі цієї машини не підтримується поточною збіркою "
+"86Box."
+
+msgid "(and %i others)"
+msgstr "(та %i ін.)"
+
+msgid "Loading the configuration anyway will replace the machine and overwrite the existing configuration."
+msgstr ""
+"Завантаження конфігурації в будь-якому разі призведе до заміни машини та "
+"перезапису наявної конфігурації."
+
+msgid "Loading the configuration anyway will remove these components and overwrite the existing configuration."
+msgstr ""
+"Завантаження конфігурації в будь-якому разі призведе до видалення цих "
+"компонентів і перезапису наявної конфігурації."
+
+msgid "Loading the configuration anyway will replace the machine, remove the other components and overwrite the existing configuration."
+msgstr ""
+"Завантаження конфігурації в будь-якому разі призведе до заміни машини, "
+"видалення інших компонентів і перезапису наявної конфігурації."
+
+msgid "Do you want to continue?"
+msgstr "Чи ви бажаєте продовжити?"
+
+msgid "Machine type \"%s\""
+msgstr "Тип машини \"%s\""
+
+msgid "Video card \"%s\""
+msgstr "Відеокарта \"%s\""
+
+msgid "Keyboard \"%s\""
+msgstr "Клавіатура \"%s\""
+
+msgid "Mouse \"%s\""
+msgstr "Миша \"%s\""
+
+msgid "Tablet \"%s\""
+msgstr "Планшет \"%s\""
+
+msgid "Joystick \"%s\""
+msgstr "Джойстик \"%s\""
+
+msgid "Sound card \"%s\""
+msgstr "Звукова карта \"%s\""
+
+msgid "MIDI output device \"%s\""
+msgstr "Пристрій виведення MIDI \"%s\""
+
+msgid "MIDI input device \"%s\""
+msgstr "Пристрій введення MIDI \"%s\""
+
+msgid "Network card \"%s\""
+msgstr "Мережева карта \"%s\""
+
+msgid "Serial port device \"%s\""
+msgstr "Пристрій послідовного порту \"%s\""
+
+msgid "Parallel port device \"%s\""
+msgstr "Пристрій паралельного порту \"%s\""
+
+msgid "Game port \"%s\""
+msgstr "Ігровий порт \"%s\""
+
+msgid "SCSI card \"%s\""
+msgstr "Карта SCSI \"%s\""
+
+msgid "Floppy controller \"%s\""
+msgstr "Контролер гнучких дисків \"%s\""
+
+msgid "Disk controller \"%s\""
+msgstr "Дисковий контролер \"%s\""
+
+msgid "CD-ROM interface \"%s\""
+msgstr "Інтерфейс CD-ROM \"%s\""
+
+msgid "Memory expansion card \"%s\""
+msgstr "Карта розширення пам'яті \"%s\""
+
+msgid "ROM expansion card \"%s\""
+msgstr "Карта розширення ПЗП \"%s\""
+
+msgid "RTC card \"%s\""
+msgstr "Карта RTC \"%s\""
+
+msgid "The image \"%s\" exceeds the maximum capacity of this drive and will be ignored."
+msgstr ""
+"Образ \"%s\" перевищує максимальну ємність цього диска, тому його буде "
+"проігноровано."
+
+msgid "%s was not connected: every USB port of this machine is in use."
+msgstr "%s не було підключено, бо кожний USB-порт цієї машини вже зайнятий."
+
+msgid "%s was not connected: this machine has no USB controller that can take devices."
+msgstr ""
+"%s не було підключено, бо у цієї машини немає USB-контролера, що може "
+"приймати пристрої."
 
 msgid "Do you want to save the settings?"
 msgstr "Чи бажаєте ви зберегти налаштування?"
@@ -1139,8 +1718,25 @@ msgstr "Зберегти"
 msgid "About %1"
 msgstr "Про %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "Емулятор старих комп'ютерів\n\nАвтори: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nЗ попередніми основними внесками Sarah Walker, leilei, JohnElliott, greatpsycho та інших.\n\nВипускаєтся під ліцензією GNU General Public License версії 2 або більше пізніше. Додадкову інформацію см. у файлі LICENSE."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr ""
+"Емулятор старих комп'ютерів\n"
+"\n"
+"Автори: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, "
+"TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, "
+"coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin "
+"(elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen "
+"(waltje), Tiseno100, reenigne та ін.\n"
+"\n"
+"Використовується ядро процесора 808x, розроблене Даніелем Балсомом "
+"(gloriouscow) та reenigne, а також ядро процесора Vx0, розроблене "
+"Даніелем Балсомом (gloriouscow).\n"
+"\n"
+"З попередніми основними внесками Sarah Walker, leilei, JohnElliott, "
+"greatpsycho та ін.\n"
+"\n"
+"Випускається під ліцензією GNU General Public License версії 2 або пізніше. "
+"Додаткову інформацію дивіться у файлі LICENSE."
 
 msgid "Hardware not available"
 msgstr "Обладнання недоступне"
@@ -1151,11 +1747,176 @@ msgstr "Більше не показувати це повідомлення"
 msgid "CD-ROM images"
 msgstr "Образи CD-ROM"
 
+msgid "&New CD-R image…"
+msgstr "Новий образ &CD-R…"
+
+msgid "New CD-R&W image…"
+msgstr "Новий образ CD-&RW…"
+
+msgid "CD-RW image"
+msgstr "Образ CD-RW"
+
+msgid "CD-R image"
+msgstr "Образ CD-R"
+
+msgid "Aaru images"
+msgstr "Образи формату Aaru"
+
+msgid "Unable to create image"
+msgstr "Не вдалося створити образ"
+
 msgid "%1 Device Configuration"
 msgstr "Конфігурація пристрою %1"
 
+msgid "Advanced"
+msgstr "Додатково"
+
+msgid "Compatibility"
+msgstr "Сумісність"
+
+msgid "Host keyboard mapping"
+msgstr "Розкладка клавіатури основної системи"
+
+msgid "PC-98 key positions"
+msgstr "Позиції клавіш PC-98"
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr "Символи US ANSI (розкладка PC-98)"
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr "Символи US ANSI (Plamo Linux)"
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr "Ініціалізувати перемикач пам'яті при завантаженні (SW3)"
+
+msgid "Onboard FM sound (SW7)"
+msgstr "Вбудований FM-звук (SW7)"
+
+msgid "Floppy port switching (SW3-1)"
+msgstr "Перемикання порту дисковода гнучких дисків (SW3-1)"
+
+msgid "Automatic port exchange"
+msgstr "Автоматична зміна портів"
+
+msgid "Fixed port range"
+msgstr "Фіксований діапазон портів"
+
+msgid "Floppy density preference (SW3-2)"
+msgstr "Вибор щільності гнучкого диску (SW3-2)"
+
+msgid "From configured drives"
+msgstr "З налаштованих дисководів"
+
+msgid "1 MB (2HD)"
+msgstr "1 МБ (2HD)"
+
+msgid "640 KB (2DD)"
+msgstr "640 КБ (2DD)"
+
+msgid "Raise IRQ 2 on every vertical retrace"
+msgstr "Викликати IRQ 2 під час кожного зворотного ходу променя по вертикалі"
+
+msgid "Skip BIOS timer checks (CPU upgrades)"
+msgstr "Пропускати перевірки таймера BIOS (для оновлення ЦП)"
+
+msgid "Override CPU type in BDA (0480h)"
+msgstr "Перевизначити тип ЦП в BDA (0480h)"
+
+msgid "NEC PC-9801-27 SASI interface"
+msgstr "Інтерфейс SASI NEC PC-9801-27"
+
+msgid "I/O base"
+msgstr "База введення-виведення"
+
+msgid "FreeDOS(98) boot compatibility"
+msgstr "Сумісність запуску FreeDOS(98)"
+
+msgid "Unit 0 drive type switches"
+msgstr "Перемикачі типу дисководу 0"
+
+msgid "Automatic from image"
+msgstr "Автоматично з образу"
+
+msgid "Disconnected"
+msgstr "Відключено"
+
+msgid "Unit 1 drive type switches"
+msgstr "Перемикачі типу дисководу 1"
+
+msgid "BIOS ROM address switches"
+msgstr "Перемикачі адреси ПЗП BIOS"
+
+msgid "Board ROM (8 KiB, two chips required)"
+msgstr "ПЗП на платі (8 КБ, потрібні дві мікросхеми)"
+
+msgid "IRQ 13 (PC-98 mouse clock)"
+msgstr "IRQ 13 (тактовий сигнал миші для PC-98)"
+
+msgid "Host SCSI ID"
+msgstr "Ідентифікатор SCSI основної системи"
+
+msgid "DMA channel"
+msgstr "DMA-канал"
+
+msgid "Channel 0"
+msgstr "Канал 0"
+
+msgid "Channel 2"
+msgstr "Канал 2"
+
+msgid "Channel 3"
+msgstr "Канал 3"
+
+msgid "Port base (JP6A4)"
+msgstr "Портова база (JP6A4)"
+
+msgid "Interrupt level (JP6A1/JP6A3)"
+msgstr "Рівень переривань (JP6A1/JP6A3)"
+
+msgid "Sound BIOS address (JP6A2)"
+msgstr "Адреса звукового BIOS (JP6A2)"
+
+msgid "Port base (SW1)"
+msgstr "Портова база (SW1)"
+
+msgid "Interrupt level (SW3/SW4)"
+msgstr "Рівень переривань (SW3/SW4)"
+
+msgid "Chibi-oto ADPCM memory (256 KiB)"
+msgstr "ADPCM-пам'ять для Chibi-oto (256 КБ)"
+
+msgid "Sound BIOS at CC000H (SW2)"
+msgstr "Звуковий BIOS за CC000H (SW2)"
+
+msgid "Port base"
+msgstr "Портова база"
+
+msgid "Interrupt level"
+msgstr "Рівень переривань"
+
+msgid "Sound BIOS address"
+msgstr "Адреса звукового BIOS"
+
+msgid "20 MB (8-head)"
+msgstr "20 МБ (8 головок)"
+
+msgid "20 MB (4-head)"
+msgstr "20 МБ (4 головки)"
+
+msgid "Graphics GDC clock (SW2-8)"
+msgstr "Тактова частота GDC (SW2-8)"
+
+msgid "2.5 MHz"
+msgstr "2,5 МГц"
+
+msgid "5 MHz"
+msgstr "5 МГц"
+
 msgid "Monitor in sleep mode"
 msgstr "Монітор у сплячому режимі"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "Шейдери GLSL"
@@ -1257,7 +2018,7 @@ msgid "VMs: %1"
 msgstr "Машин: %1"
 
 msgid "System Directory:"
-msgstr "Системна папка:"
+msgstr "Системна директорія:"
 
 msgid "Choose directory"
 msgstr "Вибрати папку"
@@ -1278,7 +2039,40 @@ msgid "Use regular expressions in search box"
 msgstr "Використовувати регулярні вирази в полі пошуку"
 
 msgid "Delete virtual machines to Recycle Bin"
-msgstr ""
+msgstr "Видалити віртуальні машини у кошик"
+
+msgid "Discord"
+msgstr "Discord"
+
+msgid "Show running machines in my Discord status"
+msgstr "Показати працюючі машини в моєму статусі Discord"
+
+msgid "Details shown:"
+msgstr "Показані подробиці:"
+
+msgid "Machine name and hardware"
+msgstr "Назва машини та її апаратне обладнання"
+
+msgid "Hardware only"
+msgstr "Тільки апаратне обладнання"
+
+msgid "No details"
+msgstr "Без подробиць"
+
+msgid "Using %1"
+msgstr "Використовується %1"
+
+msgid "%n machine(s) active"
+msgid_plural "%n machines active"
+msgstr[0] "%n машина активна"
+msgstr[1] "%n машини активні"
+msgstr[2] "%n машин активні"
+
+msgid " (+%n more)"
+msgid_plural " (+%n more)"
+msgstr[0] " (ще +%n)"
+msgstr[1] " (ще +%n)"
+msgstr[2] " (ще +%n)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -1332,10 +2126,10 @@ msgid "Please enter a directory for the system"
 msgstr "Будь ласка, введіть папку для системи"
 
 msgid "Directory does not exist"
-msgstr "Папка не існує"
+msgstr "Теки не існує"
 
 msgid "A new directory for the system will be created in the selected directory above"
-msgstr "Нова папка для системи буде створена у вибраній папці вище"
+msgstr "Нова тека для системи буде створена у вибраній теці вище"
 
 msgid "System location:"
 msgstr "Розташування системи:"
@@ -1386,7 +2180,7 @@ msgid "Virtual machine \"%1\" (%2) will be cloned into:"
 msgstr "Віртуальна машина «%1» (%2) буде клонована в:"
 
 msgid "Directory %1 already exists"
-msgstr "Папка %1 вже існує"
+msgstr "Тека %1 вже існує"
 
 msgid "You cannot use the following characters in the name: %1"
 msgstr "Ви не можете використовувати наступні символи в імені: %1"
@@ -1401,10 +2195,10 @@ msgid "Failed to clone VM."
 msgstr "Не вдалося клонувати віртуальну машину."
 
 msgid "Directory in use"
-msgstr "Папка використовується"
+msgstr "Тека використовується"
 
 msgid "The selected directory is already in use. Please select a different directory."
-msgstr "Вибрана папка вже використовується. Будь ласка, виберіть іншу папку."
+msgstr "Вибрана тека вже використовується. Будь ласка, виберіть іншу теку."
 
 msgid "Create directory failed"
 msgstr "Не вдалося створити папку"
@@ -1496,23 +2290,32 @@ msgstr "Аудіо:"
 msgid "ACPI shutdown"
 msgstr "Сигнал завершення ACPI"
 
-msgid "ACP&I shutdown"
-msgstr "Сигнал завершення ACP&I"
+msgid "&ACPI shutdown"
+msgstr "Сигнал завершення &ACPI"
 
 msgid "Power off"
-msgstr ""
-
-msgid "Power &off…"
-msgstr ""
+msgstr "Вимкнути живлення"
 
 msgid "Power &off"
-msgstr ""
+msgstr "Вимкнути &живлення"
+
+msgid "Suspen&d"
+msgstr "Режим о&чікування"
+
+msgid "Suspend"
+msgstr "Режим очікування"
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
-msgstr ""
+msgstr "Вимкнення емульованої машини може призвести до втрати даних. Ви впевнені, що хочете продовжити?"
 
 msgid "Hard disk (%1)"
 msgstr "Жорсткий диск (%1)"
+
+msgid "Board LED"
+msgstr "Світлодіод плати"
+
+msgid "Board LED %1"
+msgstr "Світлодіод плати (%1)"
 
 msgid "Custom…"
 msgstr "Задати вручну…"
@@ -1569,7 +2372,7 @@ msgid "The selected file will be overwritten. Are you sure you want to use it?"
 msgstr "Вибраний файл буде перезаписано. Ви впевнені, що хочете використовувати його?"
 
 msgid "Unsupported disk image"
-msgstr "Образ диска, що не підтримується"
+msgstr "Образ диска не підтримується"
 
 msgid "Unable to read device"
 msgstr "Неможливо зчитати пристрій"
@@ -1769,17 +2572,14 @@ msgstr "Режим PIT:"
 msgid "Auto"
 msgstr "Авто"
 
-msgid "Slow"
-msgstr "Повільний"
-
 msgid "Fast"
-msgstr "Швидкий"
+msgstr "Швидко"
 
 msgid "Auto-pause on focus loss"
 msgstr "Автопауза при втраті фокусу"
 
 msgid "Auto-pause on dialog boxes"
-msgstr ""
+msgstr "Автоматична пауза при появі діалогових вікон"
 
 msgid "WinBox is no longer supported"
 msgstr "WinBox більше не підтримується"
@@ -1787,8 +2587,14 @@ msgstr "WinBox більше не підтримується"
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making 86Box even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of 86Box. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to 86box.net for a list of other managers you can use."
 msgstr "Розробку менеджера WinBox було припинено у 2022 році через брак супровідників. Оскільки ми спрямовуємо наші зусилля на те, щоб зробити 86Box ще кращим, ми прийняли рішення більше не підтримувати WinBox як менеджер.\n\nБільше ніяких оновлень не буде надаватися через WinBox, і ви можете зіткнутися з некоректною поведінкою, якщо продовжите використовувати його з новими версіями 86Box. Будь-які повідомлення про помилки, пов'язані з поведінкою WinBox, будуть закриті як недійсні.\n\nПерейдіть на 86box.net для отримання списку інших менеджерів, які ви можете використовувати."
 
+msgid "About &Qt"
+msgstr "Про &Qt"
+
 msgid "Generate"
 msgstr "Згенерувати"
+
+msgid "&Tablet tool"
+msgstr "Інструмент для планшета"
 
 msgid "Joystick configuration"
 msgstr "Конфігурація джойстика"
@@ -1802,20 +2608,41 @@ msgstr "%1 (вісь X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (вісь Y)"
 
+msgid "PCI devices"
+msgstr "Пристрої PCI"
+
+msgid "&PCI devices…"
+msgstr "Пристрої &PCI…"
+
+msgid "No PCI devices."
+msgstr "Ніяких пристроїв PCI."
+
+msgid "List of PCI devices:"
+msgstr "Список пристроїв PCI:"
+
 msgid "MCA devices"
 msgstr "Пристрої MCA"
+
+msgid "&MCA devices…"
+msgstr "Пристрої &MCA…"
+
+msgid "No MCA devices."
+msgstr "Ніяких пристроїв MCA."
 
 msgid "List of MCA devices:"
 msgstr "Список пристроїв MCA:"
 
-msgid "&Tablet tool"
-msgstr "Інструмент для планшета"
+msgid "EISA devices"
+msgstr "Пристрої EISA"
 
-msgid "About &Qt"
-msgstr "Про &Qt"
+msgid "&EISA devices…"
+msgstr "Пристрої &EISA…"
 
-msgid "&MCA devices…"
-msgstr "Пристрої &MCA…"
+msgid "No EISA devices."
+msgstr "Ніяких пристроїв EISA."
+
+msgid "List of EISA devices:"
+msgstr "Список пристроїв EISA:"
 
 msgid "Show non-&primary monitors"
 msgstr "Показати неосновні монітори"
@@ -1869,7 +2696,7 @@ msgid "Use target framerate:"
 msgstr "Використовувати цільову частоту кадрів:"
 
 msgid " fps"
-msgstr " fps"
+msgstr " кадр./c"
 
 msgid "VSync"
 msgstr "VSync"
@@ -1918,9 +2745,6 @@ msgstr "Скопійована"
 
 msgid "86Box Monitor #%1"
 msgstr "Монітор 86Box %1"
-
-msgid "No MCA devices."
-msgstr "Ніяких пристроїв MCA."
 
 msgid "MiB"
 msgstr "МіБ"
@@ -1979,6 +2803,9 @@ msgstr "Клавіатура PS/2"
 msgid "PS/55 Keyboard"
 msgstr "Клавіатура PS/55"
 
+msgid "USB Keyboard"
+msgstr "Клавіатура USB"
+
 msgid "Keys"
 msgstr "Клавіші"
 
@@ -2009,8 +2836,14 @@ msgstr "Миша PS/2"
 msgid "PS/2 QuickPort Mouse"
 msgstr "Миша PS/2 QuickPort"
 
+msgid "USB Mouse"
+msgstr "Миша USB"
+
 msgid "3M MicroTouch (Serial)"
 msgstr "3M MicroTouch (послідовна)"
+
+msgid "USB Tablet"
+msgstr "Планшет USB"
 
 msgid "Default Baud rate"
 msgstr "Швидкість передачі даних за замовчуванням"
@@ -2034,7 +2867,10 @@ msgid "OPL4-ML Daughterboard"
 msgstr "Дочірня плата OPL4-ML"
 
 msgid "System MIDI"
-msgstr "MIDI системи"
+msgstr "Системний MIDI"
+
+msgid "USB Speaker"
+msgstr "Динамік USB"
 
 msgid "MIDI Input Device"
 msgstr "Пристрій введення MIDI"
@@ -2043,46 +2879,46 @@ msgid "BIOS file"
 msgstr "Файл BIOS"
 
 msgid "BIOS file (ROM #1)"
-msgstr "Файл BIOS (ПЗУ #1)"
+msgstr "Файл BIOS (ПЗП #1)"
 
 msgid "BIOS file (ROM #2)"
-msgstr "Файл BIOS (ПЗУ #2)"
+msgstr "Файл BIOS (ПЗП #2)"
 
 msgid "BIOS file (ROM #3)"
-msgstr "Файл BIOS (ПЗУ #3)"
+msgstr "Файл BIOS (ПЗП #3)"
 
 msgid "BIOS file (ROM #4)"
-msgstr "Файл BIOS (ПЗУ #4)"
+msgstr "Файл BIOS (ПЗП #4)"
 
 msgid "BIOS address"
 msgstr "Адреса BIOS"
 
 msgid "BIOS address (ROM #1)"
-msgstr "Адреса BIOS (ПЗУ #1)"
+msgstr "Адреса BIOS (ПЗП #1)"
 
 msgid "BIOS address (ROM #2)"
-msgstr "Адреса BIOS (ПЗУ #2)"
+msgstr "Адреса BIOS (ПЗП #2)"
 
 msgid "BIOS address (ROM #3)"
-msgstr "Адреса BIOS (ПЗУ #3)"
+msgstr "Адреса BIOS (ПЗП #3)"
 
 msgid "BIOS address (ROM #4)"
-msgstr "Адреса BIOS (ПЗУ #4)"
+msgstr "Адреса BIOS (ПЗП #4)"
 
 msgid "Enable BIOS extension ROM Writes"
-msgstr "Увімкнути розширення BIOS Записи в ПЗУ"
+msgstr "Увімкнути запис у ПЗП розширення BIOS"
 
 msgid "Enable BIOS extension ROM Writes (ROM #1)"
-msgstr "Увімкнути розширення BIOS Записи в ПЗУ (ПЗУ #1)"
+msgstr "Увімкнути запис у ПЗП розширення BIOS (ПЗП #1)"
 
 msgid "Enable BIOS extension ROM Writes (ROM #2)"
-msgstr "Увімкнути розширення BIOS Записи в ПЗУ (ПЗУ #2)"
+msgstr "Увімкнути запис у ПЗП розширення BIOS (ПЗП #2)"
 
 msgid "Enable BIOS extension ROM Writes (ROM #3)"
-msgstr "Увімкнути розширення BIOS Записи в ПЗУ (ПЗУ #3)"
+msgstr "Увімкнути запис у ПЗП розширення BIOS (ПЗП #3)"
 
 msgid "Enable BIOS extension ROM Writes (ROM #4)"
-msgstr "Увімкнути розширення BIOS Записи в ПЗУ (ПЗУ #4)"
+msgstr "Увімкнути запис у ПЗП розширення BIOS (ПЗП #4)"
 
 msgid "Linear framebuffer base"
 msgstr "Лінійний фреймбуфер"
@@ -2118,10 +2954,10 @@ msgid "IBM 5161 Expansion Unit"
 msgstr "Блок розширення IBM 5161"
 
 msgid "IBM Cassette Basic"
-msgstr "Касетний бейсік IBM"
+msgstr "Касетний Basic IBM"
 
 msgid "Translate 26 -> 17"
-msgstr "Перекладіть 26 -> 17"
+msgstr "Перекласти 26 -> 17"
 
 msgid "Language"
 msgstr "Мова"
@@ -2136,16 +2972,16 @@ msgid "BIOS size"
 msgstr "Розмір BIOS"
 
 msgid "BIOS size (ROM #1)"
-msgstr "Розмір BIOS (ПЗУ 1)"
+msgstr "Розмір BIOS (ПЗП 1)"
 
 msgid "BIOS size (ROM #2)"
-msgstr "Розмір BIOS (ПЗУ 2)"
+msgstr "Розмір BIOS (ПЗП 2)"
 
 msgid "BIOS size (ROM #3)"
-msgstr "Розмір BIOS (ПЗУ 3)"
+msgstr "Розмір BIOS (ПЗП 3)"
 
 msgid "BIOS size (ROM #4)"
-msgstr "Розмір BIOS (ПЗУ 4)"
+msgstr "Розмір BIOS (ПЗП 4)"
 
 msgid "Map C0000-C7FFF as UMB"
 msgstr "Зіставлення C0000-C7FFF як UMB"
@@ -2292,7 +3128,7 @@ msgid "Host ID"
 msgstr "Ідентифікатор хоста"
 
 msgid "Host"
-msgstr ""
+msgstr "Хост"
 
 msgid "FDC Address"
 msgstr "Адреса FDC"
@@ -2326,6 +3162,27 @@ msgstr "Модуль об'ємного звучання"
 
 msgid "SB Address"
 msgstr "Адреса SB"
+
+msgid "SB Address (SW1-3)"
+msgstr "Адреса SB (SW1-3)"
+
+msgid "SB IRQ (SW4-5)"
+msgstr "IRQ SB (SW4-5)"
+
+msgid "Initial DMA"
+msgstr "Початковий DMA"
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr "Увімкнути OPN (SW6, JP4/JP5)"
+
+msgid "OPN Address (SW7)"
+msgstr "Адреса OPN (SW7)"
+
+msgid "OPN IRQ (SW8-9)"
+msgstr "IRQ OPN (SW8-9)"
+
+msgid "Enable ASP (JP2/JP3)"
+msgstr "Увімкнути ASP (JP2/JP3)"
 
 msgid "Adlib Address"
 msgstr "Адреса AdLib"
@@ -2376,7 +3233,7 @@ msgid "Control PC speaker"
 msgstr "Керування динаміком ПК"
 
 msgid "Control MIDI volume"
-msgstr ""
+msgstr "Регулювання гучності MIDI"
 
 msgid "Memory size"
 msgstr "Обсяг пам'яті"
@@ -2407,6 +3264,9 @@ msgstr "Тип подвоєння лінії"
 
 msgid "Snow emulation"
 msgstr "Емуляція снігу"
+
+msgid "Display Enhancement Board (GO329)"
+msgstr "Плата покращення зображення GO329"
 
 msgid "Monitor type"
 msgstr "Тип монітора"
@@ -2445,7 +3305,7 @@ msgid "Enable NMI for CGA emulation"
 msgstr "Увімкнути NMI для емуляції CGA"
 
 msgid "Voodoo type"
-msgstr "Тип вуду"
+msgstr "Тип Voodoo"
 
 msgid "Framebuffer memory size"
 msgstr "Розмір пам'яті фреймбуфера"
@@ -2467,6 +3327,9 @@ msgstr "SLI"
 
 msgid "Start Address"
 msgstr "Початкова адреса"
+
+msgid "Allow RAM up to the system ROM"
+msgstr "Дозволити ОЗП до системного ПЗП"
 
 msgid "Contiguous Size"
 msgstr "Суміжний розмір"
@@ -2664,7 +3527,7 @@ msgid "New"
 msgstr "Новий"
 
 msgid "Color (generic)"
-msgstr "Кольоровий (загальний)"
+msgstr "Кольоровий (звичайний)"
 
 msgid "Green Monochrome"
 msgstr "Зелений монохромний"
@@ -2685,7 +3548,7 @@ msgid "Simple doubling"
 msgstr "Просте подвоєння"
 
 msgid "sRGB interpolation"
-msgstr "sRGB інтерполяція"
+msgstr "sRGB-інтерполяція"
 
 msgid "Linear interpolation"
 msgstr "Лінійна інтерполяція"
@@ -2757,28 +3620,28 @@ msgid "Other languages"
 msgstr "Інші мови"
 
 msgid "Bochs latest"
-msgstr "Bochs останній"
+msgstr "Остання версія Bochs"
 
 msgid "Apply overscan deltas"
 msgstr "Застосувати дельти вильотів розгортки"
 
 msgid "Mono Interlaced"
-msgstr "Монохромний інтерлейсний"
+msgstr "Монохромний черезрядковий"
 
 msgid "Mono Non-Interlaced"
-msgstr "Монохромний неінтерлейсний"
+msgstr "Монохромний нечерезрядковий"
 
 msgid "Color Interlaced"
-msgstr "Кольоровий інтерлейсний"
+msgstr "Кольоровий черезрядковий"
 
 msgid "Color Non-Interlaced"
-msgstr "Кольоровий неінтерлейсний"
+msgstr "Кольоровий нечерезрядковий"
 
 msgid "3Dfx Voodoo Graphics"
-msgstr "Прискорювач 3Dfx Voodoo"
+msgstr "Прискорювач 3dfx Voodoo"
 
 msgid "3Dfx Voodoo 2"
-msgstr "3Dfx Voodoo 2"
+msgstr "3dfx Voodoo 2"
 
 msgid "Obsidian SB50 + Amethyst (2 TMUs)"
 msgstr "Obsidian SB50 + Amethyst (2 TMU)"
@@ -2859,7 +3722,7 @@ msgid "Loopback Type"
 msgstr "Тип кабелю"
 
 msgid "Parallel cable"
-msgstr "LPT-кабель"
+msgstr "Кабель паралельного порту"
 
 msgid "Unidirectional (8-bit) / LapLink (4-bit)"
 msgstr "Односпрямований (8 біт) / LapLink (4 біт)"
@@ -2912,14 +3775,11 @@ msgstr "&Вилучити %1"
 msgid "&Unmute"
 msgstr "&Увімкнути звук"
 
-msgid "Softfloat FPU"
-msgstr "FPU Softfloat"
-
-msgid "High performance impact"
-msgstr "Високий вплив на продуктивність"
+msgid "Exact 80-bit FPU arithmetic (SoftFloat)"
+msgstr "Точна 80-бітна арифметика FPU (Softfloat)"
 
 msgid "[Generic] RAM Disk (max. speed)"
-msgstr "[Стандартний] Диск оперативної пам'яті (макс. швидкість)"
+msgstr "[Стандартний] ОЗП-диск (макс. швидкість)"
 
 msgid "[Generic] 1983 MFM (3600 RPM)"
 msgstr "[Стандартний] 1983 MFM (3600 RPM)"
@@ -2997,7 +3857,7 @@ msgid "Ask for confirmation before quitting"
 msgstr "Запитувати підтвердження перед виходом"
 
 msgid "Precache CHD files into memory"
-msgstr ""
+msgstr "Попередньо завантажити файли CHD у пам’ять"
 
 msgid "Options"
 msgstr "Параметри"
@@ -3009,34 +3869,34 @@ msgid "Model:"
 msgstr "Модель:"
 
 msgid "Brand:"
-msgstr ""
+msgstr "Виробник:"
 
 msgid "Revision:"
-msgstr ""
+msgstr "Ревізія:"
 
 msgid "[Generic HDD] Device Configuration"
-msgstr ""
+msgstr "[Стандартний жорсткий диск] Налаштування пристрою"
 
 msgid "Failed to initialize Vulkan renderer."
 msgstr "Не вдалося ініціалізувати рендеринг Vulkan."
 
 msgid "Failed to create Vulkan 1.3 instance."
-msgstr ""
+msgstr "Не вдалося створити екземпляр Vulkan 1.3."
 
 msgid "No usable Vulkan physical devices found."
-msgstr ""
+msgstr "Не знайдено придатних для використання фізичних пристроїв Vulkan."
 
 msgid "No Vulkan-capable physical devices found."
-msgstr ""
+msgstr "Фізичних пристроїв із підтримкою Vulkan не знайдено."
 
 msgid "librashader not found. Shaders will not be available."
-msgstr ""
+msgstr "Не знайдено librashader. Шейдери будуть недоступні."
 
 msgid "Vulkan device lost."
-msgstr ""
+msgstr "Втрачено пристрій Vulkan."
 
 msgid "Vulkan surface lost."
-msgstr ""
+msgstr "Поверхня Vulkan зникла."
 
 msgid "GLSL Error"
 msgstr "Помилка GLSL"
@@ -3060,7 +3920,7 @@ msgid "Shader Configuration"
 msgstr "Конфігурація шейдера"
 
 msgid "GPU:"
-msgstr ""
+msgstr "Відеокарта:"
 
 msgid "Add"
 msgstr "Додати"
@@ -3082,6 +3942,9 @@ msgstr "Введення"
 
 msgid "Key bindings"
 msgstr "Прив'язки клавіш"
+
+msgid "VM Manager"
+msgstr "Менеджер віртуальних машин"
 
 msgid "Action"
 msgstr "Дія"
@@ -3129,16 +3992,16 @@ msgid "Toggle mute"
 msgstr "Переключити беззвучний режим"
 
 msgid "Toggle on-screen display"
-msgstr ""
+msgstr "Увімкнути екранне меню"
 
 msgid "Toggle &on-screen display"
-msgstr ""
+msgstr "Увімкнути &екранне меню"
 
 msgid "Text files"
 msgstr "Текстові файли"
 
 msgid "ROM files"
-msgstr "Файли ПЗУ"
+msgstr "Файли ПЗП"
 
 msgid "SoundFont files"
 msgstr "Файли SoundFont"
@@ -3159,10 +4022,10 @@ msgid "Hostname:"
 msgstr "Ім'я хоста:"
 
 msgid "ISA RAM:"
-msgstr "ISA ОЗУ:"
+msgstr "ISA ОЗП:"
 
 msgid "ISA ROM:"
-msgstr "ISA ПЗУ:"
+msgstr "ISA-ПЗП:"
 
 msgid "&Wipe NVRAM"
 msgstr "&Стерти NVRAM"
@@ -3261,7 +4124,7 @@ msgid "The virtual machine \"%1\"'s process has unexpectedly terminated with exi
 msgstr "Процес віртуальної машини «%1» несподівано завершився з кодом завершення %2."
 
 msgid "The system will not be added."
-msgstr "Система не буде додана."
+msgstr "Систему не буде додано."
 
 msgid "&Update mouse every CPU frame"
 msgstr "&Оновлювати мишу при кожному кадрі ЦП"
@@ -3297,7 +4160,7 @@ msgid "Export EDID"
 msgstr "Експорт EDID"
 
 msgid "EDID file \"%s\" is invalid."
-msgstr ""
+msgstr "Файл EDID «%s» недійсний."
 
 msgid "EDID file \"%s\" is too large."
 msgstr "Файл EDID «%s» занадто великий."
@@ -3312,10 +4175,19 @@ msgid "Color scheme"
 msgstr "Колірна гамма"
 
 msgid "Light"
-msgstr "Світло"
+msgstr "Світлий"
 
 msgid "Dark"
 msgstr "Темний"
+
+msgid "Style:"
+msgstr "Стиль:"
+
+msgid "Windows Native"
+msgstr "Windows (нативний)"
+
+msgid "Windows Classic"
+msgstr "Windows (класичний)"
 
 msgid "Force interpretation"
 msgstr "Примусове тлумачення"
@@ -3330,16 +4202,16 @@ msgid "&Allow recompilation"
 msgstr "&Дозволити рекомпіляцію"
 
 msgid "&Fast forward"
-msgstr "&Перемотай вперед"
+msgstr "&Перемотування вперед"
 
 msgid "Fast forward"
-msgstr "Перемотай вперед"
+msgstr "Перемотування вперед"
 
 msgid "&Non-maskable interrupt"
-msgstr ""
+msgstr "&Переривання, яке не можна заблокувати"
 
 msgid "Non-maskable interrupt"
-msgstr ""
+msgstr "Переривання, яке не можна заблокувати"
 
 msgid "To change the system directory, stop all running machines."
 msgstr "Щоб змінити системний каталог, зупиніть усі машини, що працюють."
@@ -3354,7 +4226,16 @@ msgid "Audio output device:"
 msgstr "Пристрій виведення звуку:"
 
 msgid "System Default"
-msgstr "Системний"
+msgstr "Системний за замовчуванням"
+
+msgid "Resampler:"
+msgstr "Ресемплер:"
+
+msgid "fastest, lowest quality"
+msgstr "найшвидший, найгірша якість"
+
+msgid "slowest, best quality"
+msgstr "найповільніший, найкраща якість"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Неможливо відкрити файл або папку «%s»."
@@ -3375,6 +4256,8 @@ msgstr ""
 
 msgid "Unable to load image \"%s\": %1 is missing, which is required for Aaru format image support."
 msgstr ""
+"Не вдалося завантажити образ «%s»: відсутній %1, який необхідний для "
+"підтримки образів у форматі Aaru."
 
 msgid "The DVD image \"%s\" has been inserted into a drive that does not support DVD media and will be ignored."
 msgstr ""
@@ -3424,13 +4307,13 @@ msgid "Paper Size"
 msgstr "Розмір паперу"
 
 msgid "Letter"
-msgstr "Letter"
+msgstr "Формат Letter"
 
 msgid "Legal (sideways)"
-msgstr "Legal (горизонтальний)"
+msgstr "Формат Legal (горизонтальний)"
 
 msgid "B4 (sideways)"
-msgstr "B4 (горизонтальний)"
+msgstr "Формат B4 (горизонтальний)"
 
 msgid "Quality"
 msgstr "Якість"
@@ -3505,7 +4388,7 @@ msgid "US (CP 437)"
 msgstr "США (CP 437)"
 
 msgid "IBM Nordic (CP 437-Nordic)"
-msgstr "IBM Nordic (CP 437-Nordic)"
+msgstr "Скандинавський IBM (CP 437-Nordic)"
 
 msgid "Czech Kamenicky (CP 895) #1"
 msgstr "Чеська Kamenicky (CP 895) № 1"
@@ -3520,10 +4403,1903 @@ msgid "938 (Traditional Chinese)"
 msgstr "938 (китайська, традиційне письмо)"
 
 msgid "Sample rate:"
-msgstr ""
+msgstr "Частота дискретизації:"
+
+msgid "Enable audio input (mic/line-in)"
+msgstr "Увімкнути аудіовхід (мікрофон/лінійний вхід)"
+
+msgid "Audio input device:"
+msgstr "Аудіопристрій:"
+
+msgid "Audio input sample rate:"
+msgstr "Частота дискретизації аудіосигналу:"
+
+msgid "Rate the emulator mixes to the host output device."
+msgstr "Частота мікшування емулятора для вихідного пристрою хоста."
+
+msgid "Rate the host input capture device is opened at.\n\n44100 divides evenly by SB16/AWE32 rates of 44.1/22/11 kHz."
+msgstr "Частота, на якій відкривається пристрій захоплення вхідного сигналу хоста.\n\n44100 без залишку ділиться на частоти SB16/AWE32: 44.1/22/11 кГц."
 
 msgid "CGA lightpen"
-msgstr ""
+msgstr "Світлове перо CGA"
 
 msgid "Luminance threshold (%)"
+msgstr "Поріг яскравості (%)"
+
+msgid "VFIO: Could not open /dev/vfio/vfio: %s. Make sure the vfio-pci module is loaded."
+msgstr ""
+"VFIO: Неможливо відкрити /dev/vfio/vfio: %s. Переконайтеся, що модуль vfio-"
+"pci завантажено."
+
+msgid "VFIO %s: Invalid device location."
+msgstr "VFIO %s: Неправильне розташування пристрою."
+
+msgid "VFIO %s: Device not found."
+msgstr "VFIO %s: Пристрій не знайдено."
+
+msgid "VFIO %s: Device has no IOMMU group. Make sure VT-d or IOMMU is enabled on your system."
+msgstr ""
+"VFIO %s: Пристрій не має группу IOMMU. Переконайтеся, що VT-d або IOMMU "
+"ввімкнено у вашій системі."
+
+msgid "VFIO %s: Device is not bound to vfio-pci."
+msgstr "VFIO %s: Пристрій не прив'язано до vfio-pci."
+
+msgid "VFIO %s: Could not open IOMMU group %d: %s"
+msgstr "VFIO %s: Неможливо відкрити группу IOMMU %d: %s"
+
+msgid "VFIO %s: IOMMU group %d is not viable. All devices in the group must be bound to vfio-pci."
+msgstr ""
+"VFIO %s: Група IOMMU %d непридатна. Усі пристрої в групі повинні бути прив’"
+"язані до vfio-pci."
+
+msgid "VFIO: Could not map guest memory for DMA: %s. The locked memory limit (ulimit -l) may be too low."
+msgstr ""
+"VFIO: Не вдалося зіставити пам'ять гостя для DMA: %s. Можливо, ліміт "
+"заблокованої пам'яті (ulimit -l) занадто низький."
+
+msgid "VFIO %s: Could not read ROM file \"%s\"; using the device's own ROM."
+msgstr ""
+"VFIO %s: Неможливо прочитати файл ПЗП \"%s\"; буде використовуватися власний "
+"ПЗП-файл пристрою."
+
+msgid "VFIO %s: Could not read ROM file \"%s\"; the ROM is disabled."
+msgstr "VFIO %s: Неможливо прочитати файл ПЗП \"%s\"; ПЗП-файл вимкнено."
+
+msgid "VFIO %s: The ROM looks invalid. A custom ROM can be loaded through the VFIO settings."
+msgstr ""
+"VFIO %s: ПЗП-файл виглядає недійсним. Власний ПЗП-файл можна завантажити "
+"через налаштування VFIO."
+
+msgid "VFIO: These devices must be bound to vfio-pci, which requires administrator rights:\n\n%s\nBind them now?"
+msgstr ""
+"VFIO: Ці пристрої потрібно прив'язати до vfio-pci, що потребує прав "
+"адміністратора:\n"
+"\n"
+"%s\n"
+"Прив'язати пристрої зараз?"
+
+msgid "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?"
+msgstr ""
+"VFIO: Для надання 86Box доступу до прокинутих пристроїв потрібні права "
+"адміністратора. Бажаєте продовжити?"
+
+msgid "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:"
+msgstr ""
+"Ці пристрої не було вибрані, але вони належать до однієї группи IOMMU з "
+"вибраним пристроєм, тому їх теж буде прив'язано:"
+
+msgid "VFIO %s: IOMMU group %d also contains %s, which the host needs. The group will not be bound to vfio-pci."
+msgstr ""
+"VFIO %s: Група IOMMU %d містить %s, який потрібен основній системі. Групу не "
+"буде прив'язано до vfio-pci."
+
+msgid "VFIO: Could not prepare the devices for passthrough:\n%s"
+msgstr ""
+"VFIO %s: Не вдалося приготувати пристрої для прокидання:\n"
+"%s"
+
+msgid "VFIO: Administrator rights could not be requested. To prepare the devices for passthrough, run this command, then hard reset:\n\n%s"
+msgstr ""
+"VFIO %s: Права адміністратора не можуть бути запрошені. Для підготування "
+"пристроїв для прокидання, виконайте дану команду та перезавантажте систему.\n"
+"\n"
+"%s"
+
+msgid "Prepare PCI devices for VFIO passthrough"
+msgstr "Підготувати пристрої PCI для VFIO-прокидання"
+
+msgid "Authentication is required to prepare PCI devices for passthrough to 86Box."
+msgstr ""
+"Для підготовки пристроїв PCI до прокидання у 86Box потрібна автентифікація."
+
+msgid "Disabled"
+msgstr "Вимкнути"
+
+msgid "Unlimited capacity"
+msgstr "Необмежена ємність"
+
+msgid "CD speed:"
+msgstr "Швидкість CD:"
+
+msgid "DVD speed:"
+msgstr "Швидкість DVD:"
+
+msgid "HD/BD speed:"
+msgstr "Швидкість HD/BD:"
+
+msgid "Software-initiated poweroff device (IBM 5140)"
+msgstr "Пристрій програмного вимкнення живлення (IBM 5140)"
+
+msgid "Memory &viewer"
+msgstr "Перег&лядач пам'яті"
+
+msgid "The emulator is busy; the memory view was not updated."
+msgstr "Емулятор зайнятий. Перегляд пам'яті не було оновлено."
+
+msgid "The match is not on mapped memory; the selection and the view did not move."
+msgstr ""
+
+msgid "Only RAM and video memory can be written."
+msgstr ""
+
+msgid "not written (not writable RAM or video memory, or the emulator is busy)."
+msgstr ""
+
+msgid "The emulator is busy; try again."
+msgstr ""
+
+msgid "Copied %1 bytes from %2 to the clipboard"
+msgstr ""
+
+msgid " (%1 could not be read)"
+msgstr ""
+
+msgid " of a %1 byte selection"
+msgstr ""
+
+msgid "There is no mapped memory to search."
+msgstr ""
+
+msgid "There is no mapped memory in the requested range."
+msgstr ""
+
+msgid "The search is limited to %1 bytes."
+msgstr ""
+
+msgid "Searching memory…"
+msgstr ""
+
+msgid "The search was cancelled. The selection did not move."
+msgstr ""
+
+msgid "Found at %1."
+msgstr ""
+
+msgid "Not found. The selection did not move."
+msgstr ""
+
+msgid "Fill selection"
+msgstr ""
+
+msgid "Fill %1 bytes from %2 with (hex):"
+msgstr ""
+
+msgid "Enter a hex byte from 00 to FF."
+msgstr ""
+
+msgid "Filled %1 of %2 bytes with %3 (%4 were not writable RAM or video memory)."
+msgstr ""
+
+msgid " Selected: %1 bytes (%2 were skipped)."
+msgstr ""
+
+msgid "Edit byte"
+msgstr ""
+
+msgid "Copy selection (hex)"
+msgstr ""
+
+msgid "Copy selection (ASCII)"
+msgstr ""
+
+msgid "Fill selection…"
+msgstr ""
+
+msgid "Copy address"
+msgstr ""
+
+msgid "Disassemble here"
+msgstr ""
+
+msgid "Dump memory from here…"
+msgstr ""
+
+msgid "Memory viewer"
+msgstr ""
+
+msgid "Pause / Resume"
+msgstr ""
+
+msgid "Step"
+msgstr ""
+
+msgid "Run the given number of instructions (F11)"
+msgstr ""
+
+msgid "Instructions per step"
+msgstr ""
+
+msgid "Physical"
+msgstr ""
+
+msgid "Address, register or seg:off"
+msgstr ""
+
+msgid "Go"
+msgstr ""
+
+msgid "Live update"
+msgstr ""
+
+msgid "Dump…"
+msgstr ""
+
+msgid "Commands"
+msgstr ""
+
+msgid "Show or hide debugger commands (Ctrl+D)"
+msgstr ""
+
+msgid "Hex bytes"
+msgstr ""
+
+msgid "ASCII text"
+msgstr ""
+
+msgid "Value, byte"
+msgstr ""
+
+msgid "Value, word"
+msgstr ""
+
+msgid "Value, dword"
+msgstr ""
+
+msgid "What to look for: raw hex bytes, text, or a hex value stored little-endian, as in the hex view."
+msgstr ""
+
+msgid "Memory search"
+msgstr ""
+
+msgid "Ctrl+F focuses this box; Enter or F3 finds the next match, Shift+F3 the previous."
+msgstr ""
+
+msgid "Find previous"
+msgstr ""
+
+msgid "Search upwards from the selection (Shift+F3)"
+msgstr ""
+
+msgid "Find next"
+msgstr ""
+
+msgid "Search downwards from the selection (F3)"
+msgstr ""
+
+msgid "Range…"
+msgstr ""
+
+msgid "Search within an address range instead of all memory"
+msgstr ""
+
+msgid "From"
+msgstr ""
+
+msgid "Where the search starts (hex, register or seg:off; empty means the first mapped byte; . means the selection start)."
+msgstr ""
+
+msgid "To (inclusive)"
+msgstr ""
+
+msgid "Where the search ends, that address included (hex, register or seg:off; empty means the last mapped byte; . means the selection end)."
+msgstr ""
+
+msgid "Range from"
+msgstr ""
+
+msgid "to"
+msgstr ""
+
+msgid "RAM"
+msgstr ""
+
+msgid "Mapped, not RAM"
+msgstr ""
+
+msgid "Unmapped"
+msgstr ""
+
+msgid "Inaccessible"
+msgstr ""
+
+msgid "Inaccessible: only device handlers answer there (reading would have side effects), or the linear page is not present."
+msgstr ""
+
+msgid "Linear address, register or seg:off"
+msgstr ""
+
+msgid "Follow CS:IP"
+msgstr ""
+
+msgid "Bytes"
+msgstr ""
+
+msgid "Instruction"
+msgstr ""
+
+msgid "Note"
+msgstr ""
+
+msgid "Double-click a line to set or clear a breakpoint there"
+msgstr ""
+
+msgid "Disassembly"
+msgstr ""
+
+msgid "Disassembly (not available in this build)"
+msgstr ""
+
+msgid "Viewer message"
+msgstr ""
+
+msgid "Selected range"
+msgstr ""
+
+msgid "Debugger commands"
+msgstr ""
+
+msgid "Debugger command output"
+msgstr ""
+
+msgid "Debugger command"
+msgstr ""
+
+msgid "help — commands; Up/Down — history; . — selected address"
+msgstr ""
+
+msgid "Commands share the memory viewer's address space and selection. Type help for commands."
+msgstr ""
+
+msgid "Let the processor run (F5)"
+msgstr "Запустити процесор (F5)"
+
+msgid "Stop the processor at the next instruction (F5)"
+msgstr "Зупинити процесор на наступній інструкції (F5)"
+
+msgid "Too many breakpoints."
+msgstr "Забагато точок зупину."
+
+msgid "Stopped: %1"
+msgstr "Зупинено: &1"
+
+msgid "The emulator is busy; the view was not updated."
+msgstr "Емулятор зайнятий, тому представлення не було оновлено."
+
+msgid "Stopped at a breakpoint."
+msgstr "Зупинено на точці зупину."
+
+msgid "Stopped after stepping."
+msgstr ""
+
+msgid "Stopped."
+msgstr "Зупинено."
+
+msgid "Stepping…"
+msgstr ""
+
+msgid "Running."
+msgstr "Запуск..."
+
+msgid "The emulator is paused; resume it to run or step."
+msgstr ""
+
+msgid "The dynamic recompiler is off while this window is open."
+msgstr "Поки це вікно відкрито, динамічний рекомпілятор вимкнено."
+
+msgid "Enter an address."
+msgstr "Введіть адресу."
+
+msgid "The selector cannot be looked up."
+msgstr "Не вдалося знайти селектор."
+
+msgid "Unknown segment \"%1\"."
+msgstr "Невідомий сегмент \"%1\"."
+
+msgid "Unknown offset \"%1\"."
+msgstr "Невідомий зсув \"%1\"."
+
+msgid "The linear address is not mapped to physical memory."
+msgstr "Лінійна адреса не відображається на фізичну пам'ять."
+
+msgid "\"%1\" is not an address or a register."
+msgstr "\"%1\" не є адресою або регістром."
+
+msgid "Usage: %1"
+msgstr "Використання: %1"
+
+msgid "The selection is physical; use a linear address or switch to linear space."
+msgstr ""
+"Вибір є фізичним; використовуйте лінійну адресу або перейдіть до лінійного "
+"простору."
+
+msgid "r name [hex-value]: read or edit a register supported by the current processor.\nEAX ECX EDX EBX ESP EBP ESI EDI; AX CX DX BX SP BP SI DI; AL CL DL BL AH CH DH BH\nIP EIP FLAGS EFLAGS; CS SS DS ES FS GS; MSW CR0 CR2 CR3 CR4; DR0..DR7\nGDTR.base GDTR.limit IDTR.base IDTR.limit LDTR TR\nCS/SS/DS/ES/FS/GS/LDTR/TR: .base .limit .access .flags (hidden descriptor cache)\nSelectors load descriptors without executing guest instructions; cache fields are literal edits.\nWrites require pause at a complete instruction boundary. NEC 8080-mode register edits are unavailable."
+msgstr ""
+
+msgid "Numbers are hexadecimal; step counts are decimal. Addresses accept registers and seg:off.\n. means the hex selection; omitted memory addresses use it.\nhelp | clear | refresh | regs\nrun | pause | step [count]\nspace physical|linear | goto address | db [address [length]] (max 1000 hex bytes)\nwrite address byte [byte ...] | dump (opens selection export)\ndbio [address [length]] | writeio address byte [byte ...] (device side effects; requires pause)\nu address (linear disassembly) | follow on|off\nbp address | bc address|all | bl (linear breakpoints)\nr [register [value]] (read/set; values are hex); help registers lists names\npeek port [b|w|d] | poke port value [b|w|d]\nRegister/memory writes and I/O require pause. I/O invokes device handlers, including read side effects."
+msgstr ""
+
+msgid "Register unavailable, value invalid, or processor not paused at a complete instruction boundary."
+msgstr ""
+
+msgid "Pause the processor before side-effecting memory access."
+msgstr ""
+
+msgid "Write exceeds 4096 bytes or wraps the address space."
+msgstr ""
+
+msgid "Pause the processor before writing memory."
+msgstr ""
+
+msgid "Issued %1 of %2 byte writes; devices may ignore writes. Untranslated addresses are skipped."
+msgstr ""
+
+msgid "Wrote %1 of %2 bytes; read-only or inaccessible bytes are skipped."
+msgstr ""
+
+msgid "Disassembly is not available in this build."
+msgstr ""
+
+msgid "Breakpoint %1 at %2."
+msgstr ""
+
+msgid "set"
+msgstr ""
+
+msgid "cleared"
+msgstr ""
+
+msgid "%n breakpoint(s), linear addresses:"
+msgid_plural "%n breakpoints, linear addresses:"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Pause the processor before accessing I/O ports."
+msgstr ""
+
+msgid "Unknown command or invalid arguments. Type help for syntax."
+msgstr ""
+
+msgid "Dump memory"
+msgstr ""
+
+msgid "Start (hex, register or seg:off):"
+msgstr ""
+
+msgid "Length (hex bytes):"
+msgstr ""
+
+msgid "Address space:"
+msgstr ""
+
+msgid "Fill byte for memory that cannot be read:"
+msgstr ""
+
+msgid "File:"
+msgstr "Файл:"
+
+msgid "Only RAM and other directly mapped memory is read. Unmapped and inaccessible bytes are not read; the fill byte is written in their place."
+msgstr ""
+
+msgid "Binary files"
+msgstr "Бінарні файли"
+
+msgid "The length must be a hex number above 0."
+msgstr ""
+
+msgid "The fill byte must be a hex number from 00 to FF."
+msgstr ""
+
+msgid "Could not open %1 for writing."
+msgstr ""
+
+msgid "Dumping memory…"
+msgstr ""
+
+msgid "Could not write to %1."
+msgstr ""
+
+msgid "Dumped %1 bytes from %2 to %3 (%4 bytes could not be read and were filled)."
+msgstr ""
+
+msgid "Enter hex bytes in pairs, e.g. \"8B 44 24 08\"."
+msgstr ""
+
+msgid "\"%1\" is not made of hex bytes."
+msgstr ""
+
+msgid "Enter a hex value from 0 to %1."
+msgstr "Введіть Hex-значення від 0 до %1."
+
+msgid "The value is too large for %1 bytes."
+msgstr ""
+
+msgid "Enter something to search for."
+msgstr ""
+
+msgid "The range ends before it starts."
+msgstr ""
+
+msgid "Serial Plug and Play"
+msgstr "Послідовний Plug and Play"
+
+msgid "Standard 9600 bps modem (PNPC100)"
+msgstr "Звичайний модем 9600 біт/с (PNPC100)"
+
+msgid "Standard 14400 bps modem (PNPC101)"
+msgstr "Звичайний модем 14400 біт/с (PNPC101)"
+
+msgid "Standard 28800 bps modem (PNPC102)"
+msgstr "Звичайний модем 28800 біт/с (PNPC102)"
+
+msgid "Standard modem (PNPC103)"
+msgstr "Звичайний модем (PNPC103)"
+
+msgid "Enhanced 9600 bps modem (PNPC104)"
+msgstr "Покращений модем 9600 біт/с (PNPC104)"
+
+msgid "Enhanced 14400 bps modem (PNPC105)"
+msgstr "Покращений модем 14400 біт/с (PNPC105)"
+
+msgid "Enhanced 28800 bps modem (PNPC106)"
+msgstr "Покращений модем 28800 біт/с (PNPC106)"
+
+msgid "Enhanced modem (PNPC107)"
+msgstr "Покращений модем (PNPC107)"
+
+msgid "Telephone Tone Region"
+msgstr "Регіон сигналів телефону"
+
+msgid "North America"
+msgstr "Півн. Америка"
+
+msgid "United Kingdom"
+msgstr "Велика Британія"
+
+msgid "Continental Europe"
+msgstr "Конт. Європа"
+
+msgid "Japan"
+msgstr "Японія"
+
+msgid "Handshake Modem Standard"
+msgstr "Стандарт модемного квитування"
+
+msgid "Automatic (from DTE speed)"
+msgstr "Автоматично (від швидкості DTE)"
+
+msgid "Connection Type"
+msgstr "Тип підключення"
+
+msgid "Username"
+msgstr "Ім'я користувача"
+
+msgid "Password"
+msgstr "Пароль"
+
+msgid "PPP Compression and Encryption"
+msgstr "Стиснення та шифрування PPP"
+
+msgid "Automatic"
+msgstr "Автоматично"
+
+msgid "Require MPPE"
+msgstr "Вимагати MPPE"
+
+msgid "PPP Multilink Group (same on each link)"
+msgstr "Группа мульти-зв'язку PPP (однакова в одному зв'язку)"
+
+msgid "PPP Primary DNS Server"
+msgstr "Первинний DNS-сервер PPP"
+
+msgid "PPP Secondary DNS Server"
+msgstr "Вторинний DNS-сервер PPP"
+
+msgid "CCP Directional Negotiation"
+msgstr "Узгодження напрямку CCP"
+
+msgid "Bidirectional"
+msgstr "Двостороннє"
+
+msgid "Transmit-Only"
+msgstr "Тільки передача"
+
+msgid "Receive-Only"
+msgstr "Тільки прийом"
+
+msgid "Asymmetric Preferred"
+msgstr "Бажано асиметричне"
+
+msgid "PPP Callback (Microsoft CBCP)"
+msgstr "Зворотний виклик PPP (Microsoft CBCP)"
+
+msgid "Offered (caller may decline)"
+msgstr "Запропонований (абонент може відхилити)"
+
+msgid "Required (caller must accept)"
+msgstr "Потрібний (абонент повинен прийняти)"
+
+msgid "PPP Keepalive Interval (seconds, 0 = off)"
+msgstr "Інтервал підтримання з'єднання PPP (у секундах, 0 = вимк.)"
+
+msgid "Report received DTMF to the host (<DLE>digit)"
+msgstr "Повідомляти основній системі про отриманий DTMF-сигнал (<DLE>цифра)"
+
+msgid "Off (only with +VDR=1)"
+msgstr "Вимкнено (тільки коли +VDR=1)"
+
+msgid "Caller ID between emulator instances (enable on both)"
+msgstr "ID абонента між вікнами емулятора (увімкнути на обох)"
+
+msgid "Caller ID sent when dialing (number,name)"
+msgstr "ID абонента, відправлений при набору номера (номер,ім'я)"
+
+msgid "Network to guest queue limit (back-pressure)"
+msgstr "Ліміт черги мережі до гостя (стримування навантаження)"
+
+msgid "Unlimited (legacy)"
+msgstr "Необмежений (застаріле)"
+
+msgid "250 ms of line time"
+msgstr "250 мс"
+
+msgid "500 ms of line time"
+msgstr "500 мс"
+
+msgid "1 s of line time"
+msgstr "1 с"
+
+msgid "2 s of line time"
+msgstr "2 с"
+
+msgid "TCP send timeout"
+msgstr "Таймаут відправлення TCP"
+
+msgid "Card:"
+msgstr "Карта:"
+
+msgid "Hub:"
+msgstr "Хаб:"
+
+msgid "Mass storage:"
+msgstr "Накопичувач:"
+
+msgid "Its drives are hard disks, CD-ROM drives and other removable devices set up on their own pages, on bus SCSI, in the channels named \"USB Mass Storage\". Each drive is one logical unit, in channel order."
+msgstr ""
+"Його дисками є жорсткі диски, дисководи CD-ROM та інших з'ємних пристроїв, "
+"налаштованих на своїх сторінках, через шину SCSI, в каналі під назвою "
+"\"USB Mass Storage\". Кожний диск є однією логічною одиницею, впорядковані "
+"до послідовності каналів."
+
+msgid "Hard disks…"
+msgstr "Жорсткі диски…"
+
+msgid "CD-ROM drives…"
+msgstr "Дисководи CD-ROM…"
+
+msgid "Other removable devices…"
+msgstr "Інші з'ємні пристрої…"
+
+msgid "4-port USB 1.1 hub"
+msgstr "Чотирьохпортовий хаб USB 1.1"
+
+msgid "USB Mass Storage"
+msgstr "USB-накопичувач"
+
+msgid "Mount folder as a temporary floppy"
+msgstr "Підключити теку як тимчасовий гнучкий диск"
+
+msgid "The selected drive does not support folder mounting."
+msgstr "Вибраний диск не підтримує підключення тек."
+
+msgid "The contents exceed the capacity of the configured floppy drive."
+msgstr ""
+"Обсяг даних перевищує підтриману ємність налаштованого дисковода гнучких "
+"дисків."
+
+msgid "Mount folder as a temporary removable disk"
+msgstr "Підключити теку як тимчасовий з'ємний диск"
+
+msgid "Unable to mount folder or archive"
+msgstr "Не вдалося прикріпити теку або архів"
+
+msgid "The contents don't fit on any medium the drive takes, or a file is 4 GB or larger."
+msgstr ""
+"Вміст не можна помістити на жоден носій, який підтримує цей дисковод, або "
+"розмір файлу становить 4 ГБ чи більше."
+
+msgid "There are too many files in the top folder for the root directory of the medium."
+msgstr ""
+"У найвищій папці, що знаходиться в кореневому каталозі носія, забагато "
+"файлів."
+
+msgid "The temporary image could not be written."
+msgstr "Не вдалося записати тимчасовий образ."
+
+msgid "There is not enough memory to build the image."
+msgstr "Недостатньо пам'яті для побудови образу."
+
+msgid "The folder or archive could not be read."
+msgstr "Не вдалося прочитати теку або архів."
+
+msgid "Archives"
+msgstr "Архіви"
+
+msgid "New USB flash drive"
+msgstr "Новий флеш-накопичувач USB"
+
+msgid "&New USB flash drive…"
+msgstr "&Новий флеш-накопичувач USB…"
+
+msgid "unplugged"
+msgstr "від'єднано"
+
+msgid "&Unplug"
+msgstr "&Від'єднати"
+
+msgid "&Unplug %1"
+msgstr "&Від'єднати %1"
+
+msgid "Plug in %1 (%2)"
+msgstr "Приєднати в %1 (%2)"
+
+msgid "&Move %1 to"
+msgstr "&Перемістити %1 в"
+
+msgid "Size:"
+msgstr "Розмір:"
+
+msgid "Custom size:"
+msgstr "Власний розмір:"
+
+msgid "None (blank)"
+msgstr "Немає (порожній)"
+
+msgid "Format:"
+msgstr "Формат:"
+
+msgid "Could not create %1."
+msgstr "Не вдалося створити %1."
+
+msgid "%1 already exists. Replace it?"
+msgstr "%1 вже існує. Замінити його?"
+
+msgid "USB port %1 (%2)"
+msgstr "USB-порт %1 (%2)"
+
+msgid "USB port"
+msgstr "USB-порт"
+
+msgid "%1 (write-protected)"
+msgstr "%1 (захист від запису)"
+
+msgid "USB flash drive"
+msgstr "Флеш-накопичувач USB"
+
+msgid "%1 is not a disk image."
+msgstr "%1 не є образом диска."
+
+msgid "Flash drive images"
+msgstr "Образи флеш-накопичувачів"
+
+msgid "PCI card"
+msgstr "PCI-карта"
+
+msgid "hub"
+msgstr "хаб"
+
+msgid "board"
+msgstr "плата"
+
+msgid "now in port %1"
+msgstr "наразі в порту %1"
+
+msgid "Accurate"
+msgstr "Точний"
+
+msgid "Accuracy"
+msgstr "Точність"
+
+msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
+msgstr ""
+"Ці налаштування потрібні лише тому програмному обладнанню, що залежать від "
+"специфічної поведінки апаратного обладнання. Вони можуть суттєво знизити "
+"продуктивність."
+
+msgid "Track FPU instruction and data pointers"
+msgstr "Відстежувати вказівники інструкцій та даних FPU"
+
+msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
+msgstr ""
+"Запускає процесори 8088, 8086, V20 та V30 на старіших ядрах 86Box замісто "
+"більш точних ядрах з XTCE. Швидше, але з меншою точністю."
+
+msgid "Use the legacy 8088/8086/V20/V30 cores"
+msgstr "Використовувати старі ядра для 8088/8086/V20/V30"
+
+msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
+msgstr ""
+"Як працює емульований програмований таймер інтервалів (ПТІ)?\n"
+"Деяке програмне забезпечення зчитує його лічильники для точного відліку часу."
+"\n"
+"\n"
+"Авто: Вибирає рекомендований режим для вибраного пристрою.\n"
+"Точно: Збільшує лічильники на кожному такті, як і справжній чіп, але "
+"повільніше.\n"
+"Швидко: Оновлює лічильники лише на вимогу, що може призвести до збою ПО, "
+"чутливого до часу."
+
+msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
+msgstr ""
+"Перетворює код гостя на код основної системи цілими блоками замість "
+"інтерпретації однієї інструкції за раз. Це працює значно швидше і є "
+"обов'язковим для найшвидших процесорів."
+
+msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
+msgstr ""
+"Запускає ці процесори на більш швидкому інтерпретаторі для процесорів 486 "
+"замість точнішого власного. Якщо ввімкнено динамічний рекомпілятор, цей "
+"параметр не впливає на роботу."
+
+msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
+msgstr ""
+"Емулює 80-бітну арифметику, правила округлення та виняткові ситуації FPU, "
+"замість швидшого, але менш точного 64-бітного наближення."
+
+msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
+msgstr ""
+"Підтримує актуальність вказівників на останню інструкцію та операнд FPU у "
+"тому вигляді, в якому вони зберігаються інструкціями FNSTENV та FNSAVE, у "
+"перекомпільованому коді. Ці дані необхідні деяким обробникам винятків FPU, а "
+"також засобам діагностики."
+
+msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
+msgstr ""
+"Забезпечує спрацьовування точок зупину, встановлених у регістрах відладки ("
+"від DR0 до DR7), на процесорах 486 та новіших. Потрібно лише для відладчиків "
+"і програмного забезпечення, яке від них залежить."
+
+msgid "Invalid disk image header or unsupported sector size."
+msgstr ""
+"Неприпустимий заголовок образу диска або непідтримуваний розмір сектора."
+
+msgid "&Use Host Floppy Drive"
+msgstr "&Використати дисковод основної системи"
+
+msgid "Drive not empty"
+msgstr "Дисковод не порожній"
+
+msgid "The drive must be empty to add a blank disc."
+msgstr "Щоб вставити чистий диск, дисковод має бути порожнім."
+
+msgid "Length (hex bytes, up to 4 GiB):"
+msgstr "Довжина (у hex-байтах, до 4 ГБ):"
+
+msgid "The length must be a hex number from 1 to 100000000."
+msgstr "Довжина має бути Hex-числом від 1 до 100000000."
+
+msgid "Tape type:"
+msgstr "Тип стрічкового накопичувача:"
+
+msgid "FFmpeg executable:"
+msgstr "Виконуваний файл FFmpeg:"
+
+msgid "Leave blank to find FFmpeg on the system PATH."
+msgstr "Залиште порожнім, щоб знайти FFmpeg у системному шляху."
+
+msgid "Executables"
+msgstr "Виконувані файли"
+
+msgid "Host bridge"
+msgstr "Міст до основної системи"
+
+msgid "Second host bridge"
+msgstr "Другий міст до основної системи"
+
+msgid "AGP bridge"
+msgstr "AGP-міст"
+
+msgid "ISA/LPC bridge"
+msgstr "ISA/LPC-міст"
+
+msgid "Power management"
+msgstr "Керування живленням"
+
+msgid "USB controller"
+msgstr "USB-контролер"
+
+msgid "AGP card"
+msgstr "AGP-карта"
+
+msgid "Add-in card"
+msgstr "Карта розширення"
+
+msgid "Video card"
+msgstr "Відеокарта"
+
+msgid "Hangul card"
+msgstr "Карта для відображення хангиля"
+
+msgid "IDE card"
+msgstr "IDE-карта"
+
+msgid "SCSI card"
+msgstr "SCSI-карта"
+
+msgid "Sound card"
+msgstr "Звукова карта"
+
+msgid "Modem"
+msgstr "Модем"
+
+msgid "Network card"
+msgstr "Мережева карта"
+
+msgid "Serial card"
+msgstr "Карта послідовного порту"
+
+msgid "USB card"
+msgstr "USB-карта"
+
+msgid "PCI bridge"
+msgstr "PCI-міст"
+
+msgid "Unknown"
+msgstr "Невідомо"
+
+msgid "Select an image file."
+msgstr "Виберіть файл образу."
+
+msgid "Image file was not found."
+msgstr "Файла образу не знайдено."
+
+msgid "Cannot decode image: %1"
+msgstr "Не вдалося декодувати образ: %1"
+
+msgid "FFmpeg executable was not found. Set its path in Preferences under Emulator."
+msgstr ""
+"Виконуваний файл FFmpeg не знайдено. Вкажіть шлях до нього в налаштуваннях "
+"за шляхом «Інструменти» → «Емулятор»."
+
+msgid "Enter a valid stream URL."
+msgstr "Вкажіть коректну URL-адресу потоку."
+
+msgid "Video file was not found."
+msgstr "Відеофайл не знайдено."
+
+msgid "Unsupported video input mode."
+msgstr "Непідтримуваний режим відеовходу."
+
+msgid "Port Forwarding…"
+msgstr "Перенаправлення портів…"
+
+msgid "SLiRP Port Forwarding (Adapter %1)"
+msgstr "Перенаправлення портів через SLiRP (адаптер %1)"
+
+msgid "Protocol"
+msgstr "Протокол"
+
+msgid "External port"
+msgstr "Зовнішній порт"
+
+msgid "Internal port"
+msgstr "Внутрішній порт"
+
+msgid "Master"
+msgstr "Головний"
+
+msgid "&Continue"
+msgstr "&Продовжити"
+
+msgid "Slang shaders"
+msgstr "Шейдери Slang"
+
+msgid "Slang Error"
+msgstr "Помилка Slang"
+
+msgid "Vérité Debug"
+msgstr "Відладка Vérité"
+
+msgid "Dynarec Settings…"
+msgstr "Налаштування динамічного рекомпілятору…"
+
+msgid "Vérité Dynarec Settings"
+msgstr "Налаштування дин. рекомпілятору Vérité"
+
+msgid "Force interpreter"
+msgstr "Примусити інтерпретатор"
+
+msgid "Direct block chaining"
+msgstr "Пряме ланцюгування блоків"
+
+msgid "Compile self-loops"
+msgstr "Компілювати самоповтори"
+
+msgid "Optimize intermediate code"
+msgstr "Оптимізувати проміжний код"
+
+msgid "Maximum instructions per block"
+msgstr "Максимальна кількість інструкцій на блок"
+
+msgid "Allow one depth step in multipass blending"
+msgstr "Дозволити один крок за глибиною при багатопрохідному змішуванні"
+
+msgid "Clock Overrides…"
+msgstr "Перевизначення тактової частоти…"
+
+msgid "Vérité Clock Overrides"
+msgstr "Перевизначення такт. частоти Vérité"
+
+msgid "Guest PLL"
+msgstr "Гостьовий PLL"
+
+msgid "RISC clock (SClk)"
+msgstr "Тактова частота RISC (SClk)"
+
+msgid "Memory clock (MClk)"
+msgstr "Тактова частота пам'яті (MClk)"
+
+msgid "Native pixel clock (PClk)"
+msgstr "Тактова частота нативних пікселів (PClk)"
+
+msgid "Log Dynarec Statistics"
+msgstr "Записувати статистику динамічного рекомпілятора"
+
+msgid "Disable APIC"
+msgstr "Вимкнути APIC"
+
+msgid "Base memory"
+msgstr "Базова пам'ять"
+
+msgid "Clock 1"
+msgstr "Частота 1"
+
+msgid "Clock 2"
+msgstr "Частота 2"
+
+msgid "Chain address"
+msgstr "Адреса ланцюга"
+
+msgid "Unit 0"
+msgstr "Пристрій 0"
+
+msgid "Unit 1"
+msgstr "Пристрій 1"
+
+msgid "Unit 2"
+msgstr "Пристрій 2"
+
+msgid "Unit 3"
+msgstr "Пристрій 3"
+
+msgid "Power-off delay (ms)"
+msgstr "Затримка вимкнення (мс)"
+
+msgid "Raise system suspend NMI when enabled"
+msgstr ""
+"Викликати NMI для переведення системи в режим призупинення (якщо ввімкнено)"
+
+msgid "Plug and Play"
+msgstr ""
+
+msgid "Chipset register address (JP3)"
+msgstr "Адреса регістру чипсета (JP3)"
+
+msgid "IDE channel (JP4)"
+msgstr "IDE-канал (JP4)"
+
+msgid "Primary"
+msgstr "Первинний"
+
+msgid "Secondary"
+msgstr "Вторинний"
+
+msgid "Channel IRQ (JP15)"
+msgstr "IRQ каналу (JP15)"
+
+msgid "Enable secondary controller"
+msgstr "Увімкнути вторинний контролер"
+
+msgid "Secondary controller IRQ"
+msgstr "IRQ вторинного контролера"
+
+msgid "Secondary controller DMA"
+msgstr "DMA вторинного контролера"
+
+msgid "Floppy controller enabled (jumper)"
+msgstr "Перемичка вмикання контролера гнучких дисків"
+
+msgid "Zero wait state"
+msgstr "Нульовий стан очікування"
+
+msgid "Write to the file immediately"
+msgstr "Одразу записувати у файл"
+
+msgid "Connection handshake sounds"
+msgstr "Звуки встановлення з’єднання"
+
+msgid "Simple"
+msgstr "Прості"
+
+msgid "Full (answer tone, negotiation and training)"
+msgstr "Повні (тон відповіді, узгодження та навчання)"
+
+msgid "Fax and voice AT class support"
+msgstr "Підтримка класу AT-команд для факсу та голосу"
+
+msgid "Class 0"
+msgstr "Клас 0"
+
+msgid "Class 1"
+msgstr "Клас 1"
+
+msgid "Class 0 + Class 1"
+msgstr "Клас 0 + клас 1"
+
+msgid "Class 8 (voice)"
+msgstr "Клас 8 (голос)"
+
+msgid "Class 0 + Class 8"
+msgstr "Клас 0 + клас 8"
+
+msgid "Class 0 + Class 1 + Class 8"
+msgstr "Клас 0 + клас 1 + клас 8"
+
+msgid "PPP authentication"
+msgstr "PPP-автенфікація"
+
+msgid "MPPE key strength policy"
+msgstr "Політика щодо надійності ключів MPPE"
+
+msgid "Required (strongest offered)"
+msgstr "Обов’язково (найсуворіший із запропонованих варіантів)"
+
+msgid "40+56-Bit (require 40-Bit)"
+msgstr "40+56-бітна (вимагати 40-біт)"
+
+msgid "40+128-Bit (require 40-Bit)"
+msgstr "40+128-бітна (вимагати 40-біт)"
+
+msgid "56+128-Bit (require 56-Bit)"
+msgstr "56+128-бітна (вимагати 56-біт)"
+
+msgid "40+56+128-Bit (require 40-Bit)"
+msgstr "40+56+128-бітна (вимагати 40-біт)"
+
+msgid "PPP payload compression"
+msgstr "Стиснення корисного навантаження PPP"
+
+msgid "Prefer Stac LZS Extended to MPPC"
+msgstr "Надати перевагу Stac LZS Extended перед MPPC"
+
+msgid "Prefer MPPC to Stac LZS Extended"
+msgstr "Надати перевагу MPPC перед Stac LZS Extended"
+
+msgid "Prefer Predictor Type 1 to Stac LZS Extended / MPPC"
+msgstr "Надати перевагу Predictor Type 1 перед Stac LZS Extended / MPPC"
+
+msgid "CCP negotiation mode"
+msgstr "Режим узгодження CCP"
+
+msgid "Disabled (skip CCP phase entirely)"
+msgstr "Вимкнений (повністю пропустити фазу CCP)"
+
+msgid "Passive (respond to peer requests only)"
+msgstr "Пасивний (відповідати тільки на пірові запити)"
+
+msgid "IPCP header compression"
+msgstr "Стиснення заголовку IPCP"
+
+msgid "Allow VJ TCP/IP header compression (slot IDs compression allowed)"
+msgstr ""
+"Дозволити стиснення заголовків TCP/IP через VJ (дозволено стиснення слотових "
+"ID)"
+
+msgid "Require VJ TCP/IP header compression (compress slot IDs disabled)"
+msgstr ""
+"Вимагати стиснення заголовків TCP/IP через VJ (стиснення слотових ID "
+"вимкнено)"
+
+msgid "MPPE key state mode"
+msgstr ""
+
+msgid "Offer stateless"
+msgstr ""
+
+msgid "Offer stateful"
+msgstr ""
+
+msgid "Require stateless"
+msgstr ""
+
+msgid "Require stateful"
+msgstr ""
+
+msgid "Auto-negotiate (stateless preferred, stateful fallback)"
+msgstr ""
+
+msgid "Auto-negotiate (stateful preferred, stateless fallback)"
+msgstr ""
+
+msgid "MPPE specification format"
+msgstr "Формат специфікацій MPPE"
+
+msgid "Standard MS-MPPE (RFC 3078 / Type 18)"
+msgstr "Стандартний MS-MPPE (RFC 3078 / тип 18)"
+
+msgid "Legacy draft MPPE (40/128-bit only, tolerate obsolete D bit)"
+msgstr "Застарілий MPPE (тільки 40/128 біт, підтримка застарілого біта D)"
+
+msgid "LCP address/control field compression (ACFC)"
+msgstr "Стиснення поля адреси/керування LCP (ACFC)"
+
+msgid "Disabled (always send 2-byte header 0xFF03)"
+msgstr "Вимкнене (завжди відправляти 2-байтовий заголовок 0xFF03)"
+
+msgid "Offer ACFC"
+msgstr "Пропонувати ACFC"
+
+msgid "Require ACFC"
+msgstr "Вимагати ACFC"
+
+msgid "LCP protocol field compression (PFC)"
+msgstr "Стиснення полів протоколу LCP (PFC)"
+
+msgid "Disabled (always send 2-byte protocol ID)"
+msgstr "Вимкнене (завжди відправляти 2-байтовий ID протоколу)"
+
+msgid "Offer PFC (compress 0x0021 to 0x21)"
+msgstr "Пропонувати PFC (стиснути від 0x0021 до 0x21)"
+
+msgid "Require PFC"
+msgstr "Вимагати PFC"
+
+msgid "IPCP DNS/WINS information delivery"
+msgstr "Передача інформації DNS/WINS через IPCP"
+
+msgid "Don't supply name servers"
+msgstr ""
+
+msgid "Offer primary/secondary DNS & WINS"
+msgstr "Пропонувати первинні/вторинні DNS та WINS"
+
+msgid "Require client to accept primary/secondary DNS & WINS"
+msgstr "Вимагати прийняття клієнтом первинних/вторинних DNS & WINS"
+
+msgid "PPP Numbered-Mode (RFC 1663 reliable link)"
+msgstr "Нумерований режим PPP (надійний канал згідно з RFC 1663)"
+
+msgid "Automatic (when the peer asks)"
+msgstr "Автоматичний (за запитом піра)"
+
+msgid "Enabled (request and accept)"
+msgstr "Увімкнений (запит і прийняття)"
+
+msgid "PPP Numbered-Mode window"
+msgstr "Вікно нумерованого режиму PPP"
+
+msgid "1 frame (modulo 8)"
+msgstr "1 кадр (модуль 8)"
+
+msgid "3 frames (modulo 8)"
+msgstr "3 кадри (модуль 8)"
+
+msgid "7 frames (modulo 8)"
+msgstr "7 кадрів (модуль 8)"
+
+msgid "PPP Self-Describing-Pad (RFC 1570)"
+msgstr ""
+
+msgid "Pad when the peer asks"
+msgstr ""
+
+msgid "Request and pad when asked"
+msgstr ""
+
+msgid "PPP Callback delay"
+msgstr "Затримка зворотного виклику PPP"
+
+msgid "2 seconds"
+msgstr "2 секунди"
+
+msgid "5 seconds"
+msgstr "5 секунд"
+
+msgid "PPP Link Quality Monitoring (RFC 1989)"
+msgstr "Моніторинг якості каналу PPP (RFC 1989)"
+
+msgid "Report when the peer asks"
+msgstr "Повідомляти за запитом піра"
+
+msgid "Request and report"
+msgstr "Запит і повідомлення"
+
+msgid "PPP FCS-Alternatives (32-bit FCS)"
+msgstr "Альтернативи FCS у PPP (32-бітний FCS)"
+
+msgid "Disabled (16-bit FCS)"
+msgstr "Вимкнені (16-бітний FCS)"
+
+msgid "Accept when the peer asks"
+msgstr "Прийняти за запитом піра"
+
+msgid "Offer 32-bit FCS"
+msgstr "Пропонувати 32-бітний FCS"
+
+msgid "PPP Compound-Frames (RFC 1570, receive)"
+msgstr ""
+
+msgid "Accept (also enables Self-Describing-Pad)"
+msgstr ""
+
+msgid "Raw SPP with handshaking"
+msgstr ""
+
+msgid "Command set (DS1-1,2)"
+msgstr ""
+
+msgid "Data format (DS1-3)"
+msgstr ""
+
+msgid "Command set default"
+msgstr ""
+
+msgid "Binary"
+msgstr ""
+
+msgid "Operation mode (DS1-4,5)"
+msgstr ""
+
+msgid "Point"
+msgstr ""
+
+msgid "Suppressed"
+msgstr ""
+
+msgid "Switch stream"
+msgstr ""
+
+msgid "Stream"
+msgstr ""
+
+msgid "Remote request"
+msgstr ""
+
+msgid "Origin type (DS1-6)"
+msgstr "Тип походження (DS1-6)"
+
+msgid "Absolute"
+msgstr "Абсолютний"
+
+msgid "Relative"
+msgstr "Відносний"
+
+msgid "Unit of measure (DS1-7)"
+msgstr "Одиниця виміру (DS1-7)"
+
+msgid "Inches"
+msgstr "Дюйми"
+
+msgid "Millimeters"
+msgstr "Міліметри"
+
+msgid "Always transmit (DS1-8)"
+msgstr "Завжди передавати (DS1-8)"
+
+msgid "Baud rate (DS2-1..3)"
+msgstr "Швидкість передачі даних (DS2-1..3)"
+
+msgid "Parity (DS2-4,5)"
+msgstr "Парність (DS2-4,5)"
+
+msgid "Odd"
+msgstr "Непарна"
+
+msgid "Even"
+msgstr "Парна"
+
+msgid "Stop bits (DS2-6)"
+msgstr "Зупинні біти (DS2-6)"
+
+msgid "DSR monitor (DS2-7)"
+msgstr "Монітор DSR (DS2-7)"
+
+msgid "Data length (DS2-8)"
+msgstr "Довжина даних (DS2-8)"
+
+msgid "7 bits"
+msgstr "7 бітів"
+
+msgid "8 bits"
+msgstr "8 бітів"
+
+msgid "Transfer rate (DS3-1..3)"
+msgstr "Швидкість передачі (DS3-1..3)"
+
+msgid "Maximum"
+msgstr "Максимальна"
+
+msgid "Origin location (DS3-4)"
+msgstr "Місце походження (DS3-4)"
+
+msgid "Upper left"
+msgstr "Верхнє ліве"
+
+msgid "Lower left"
+msgstr "Нижнє ліве"
+
+msgid "Data terminator (DS3-6,7)"
+msgstr "Завершувач даних (DS3-6,7)"
+
+msgid "Resolution (Bit Pad Two / MM)"
+msgstr "Роздільна здатність (Bit Pad Two / MM)"
+
+msgid "Cursor output code (Bit Pad Two)"
+msgstr "Код виводу курсора (Bit Pad Two)"
+
+msgid "Output A"
+msgstr "Вихід A"
+
+msgid "Output B"
+msgstr "Вихід B"
+
+msgid "JP1: Manufacturing mode"
+msgstr "JP1: Виробничий режим"
+
+msgid "JP2: Redirect console to COM2"
+msgstr "JP2: Перенаправляти консоль на COM2"
+
+msgid "JP3: Enable flash write"
+msgstr "JP3: Дозволити запис у флеш-пам'ять"
+
+msgid "JP4: Reduced clock rate"
+msgstr "JP4: Знижена тактова частота"
+
+msgid "JP5: User jumper"
+msgstr "JP5: Перемичка користувача"
+
+msgid "Initialize EISA configuration store"
+msgstr "Ініціалізувати сховище конфігурації EISA"
+
+msgid "External cache"
+msgstr "Зовнішній кеш"
+
+msgid "Boot logo"
+msgstr "Логотип завантаження"
+
+msgid "Logo 2"
+msgstr "Логотип 2"
+
+msgid "Logo 3"
+msgstr "Логотип 3"
+
+msgid "Memory card inserted"
+msgstr "Вставити карти пам'яті"
+
+msgid "Backlit LCD"
+msgstr "Підсвічений LCD"
+
+msgid "Improved-contrast LCD"
+msgstr "LCD (покращений контраст)"
+
+msgid "IBM 5144 monochrome CRT"
+msgstr "Монохромний ЕПТ IBM 5144"
+
+msgid "IBM 5145 color CRT"
+msgstr "Кольоровий ЕПТ IBM 5145"
+
+msgid "TV connector 8285989 (composite)"
+msgstr "ТВ-роз'єм 8285989 (композитний)"
+
+msgid "Composite model"
+msgstr "Композитна модель"
+
+msgid "Old CGA"
+msgstr "Старий CGA"
+
+msgid "New CGA"
+msgstr "Новий CGA"
+
+msgid "Serial/parallel adapter"
+msgstr "Послідовно-паралельний адаптер"
+
+msgid "Clock option"
+msgstr "Опції тактової частоти"
+
+msgid "Japanese (Font 16)"
+msgstr "Японський (шрифт 16)"
+
+msgid "Japanese (Font 24)"
+msgstr "Японський (шрифт 24)"
+
+msgid "Japanese (5250 Emulation)"
+msgstr "Японський (емуляція 5250)"
+
+msgid "Simplified Chinese (Font 24)"
+msgstr "Китайський (шрифт 24)"
+
+msgid "A (Font 16)"
+msgstr "A (шрифт 16)"
+
+msgid "B (Font 24)"
+msgstr "B (шрифт 24)"
+
+msgid "EISA slot"
+msgstr "Слот EISA"
+
+msgid "Slot 1"
+msgstr "Слот 1"
+
+msgid "Slot 2"
+msgstr "Слот 2"
+
+msgid "Slot 3"
+msgstr "Слот 3"
+
+msgid "Slot 4"
+msgstr "Слот 4"
+
+msgid "Boot ROM"
+msgstr "ПЗП завантаження"
+
+msgid "Duplex (EEPROM)"
+msgstr "Дуплекс (EEPROM)"
+
+msgid "Half duplex"
+msgstr "Напівдуплекс"
+
+msgid "Full duplex (10BASE-T)"
+msgstr "Повний дуплекс (10BASE-T)"
+
+msgid "Full duplex (10BASE-T and AUI)"
+msgstr "Повний дуплекс (10BASE-T й AUI)"
+
+msgid "Enable SCSI BIOS"
+msgstr "Увімкнути BIOS SCSI"
+
+msgid "Daughter card address"
+msgstr "Адреса дочірньої плати"
+
+msgid "Daughter card IRQ"
+msgstr "IRQ дочірньої плати"
+
+msgid "Daughter card DMA"
+msgstr "DMA дочірньої плати"
+
+msgid "Enable IDE (secondary channel)"
+msgstr "Увімкнути IDE (вторинний канал)"
+
+msgid "Enable MPU-401"
+msgstr "Увімкнути MPU-401"
+
+msgid "Chip revision"
+msgstr "Ревізія мікросхеми"
+
+msgid "Pass MIDI to external output"
+msgstr "Передавати MIDI на зовнішній вихід"
+
+msgid "Enable SCSI"
+msgstr "Увімкнути SCSI"
+
+msgid "Wave port"
+msgstr "Wave-порт"
+
+msgid "Mix rear channels into the stereo output"
+msgstr "Змішати тилові канали у стереовихід"
+
+msgid "Game port"
+msgstr "Ігровий порт"
+
+msgid "Write diagnostic log"
+msgstr "Записати журнал діагностики"
+
+msgid "Write register trace (Warning: Very large!)"
+msgstr "Записати трасування регістру (увага: дуже велике!)"
+
+msgid "16-bit recording daughter card"
+msgstr "Дочірня плата для 16-бітного запису"
+
+msgid "IBM 5272 color"
+msgstr "IBM 5272 (кольоровий)"
+
+msgid "IBM 5151 monochrome"
+msgstr "IBM 5151 (монохромний)"
+
+msgid "Monochrome display type"
+msgstr "Тип монохромного дисплея"
+
+msgid "White"
+msgstr "Білий"
+
+msgid "All Points Addressable board"
+msgstr ""
+
+msgid "Bus width"
+msgstr "Ширина шини"
+
+msgid "Assigned by the BIOS"
+msgstr "Визначена BIOS"
+
+msgid "Coprocessor bus I/O width (JU1)"
+msgstr "Ширина шини введення-виведення співпроцесора (JU1)"
+
+msgid "8-bit (top pins closed - required for XT-class 8-bit slots)"
+msgstr ""
+"8-бітна (верхні контакти закриті - потрібне для 8-бітних слотів XT-класу)"
+
+msgid "GPU raster backend (uses 1 render thread)"
+msgstr "Растровий бекенд відеокарти (використовує 1 потік рендерингу)"
+
+msgid "Off (CPU renderer)"
+msgstr "Вимкнено (ЦП-рендерер)"
+
+msgid "Video capture"
+msgstr "Відеозахоплення"
+
+msgid "Direct V-Port input"
+msgstr "Прямий вхід V-Port"
+
+msgid "Memory option"
+msgstr "Опція пам'яті"
+
+msgid "None (GB1024)"
+msgstr "Без (GB1024)"
+
+msgid "Onboard LCD bus"
+msgstr "Вбудована LCD-шина"
+
+msgid "Wiring"
+msgstr "Зв'язок"
+
+msgid "4-bit"
+msgstr "4 біта"
+
+msgid "Columns"
+msgstr "Стовпці"
+
+msgid "Rows"
+msgstr "Рядки"
+
+msgid "Blue"
+msgstr "Синій"
+
+msgid "Dot spacing"
+msgstr "Міжточкова відстань"
+
+msgid "Panel"
+msgstr "Панель"
+
+msgid "Dark background, bright text"
+msgstr "Темний фон, світлий текст"
+
+msgid "Bright background, dark text"
+msgstr "Світлий фон, темний текст"
+
+msgid "Power Graphic window"
+msgstr "Вікно Power Graphic"
+
+msgid "PCB revision"
+msgstr "Ревізія плати"
+
+msgid "Product ID low bits strap"
+msgstr ""
+
+msgid "Diagnostic log"
+msgstr "Діагностичний журнал"
+
+msgid "Summary"
+msgstr "Зведення"
+
+msgid "Registers"
+msgstr "Регістри"
+
+msgid "Everything (slow)"
+msgstr "Все (повільніше)"
+
+msgid "Video BIOS"
+msgstr "Відео-BIOS"
+
+msgid "Board"
+msgstr "Плата"
+
+msgid "Chip"
+msgstr "Мікросхема"
+
+msgid "PCX2 REVISION register"
+msgstr "Регістр PCX2 REVISION"
+
+msgid "PCI revision ID"
+msgstr "ID ревізії PCI"
+
+msgid "Subsystem vendor ID"
+msgstr "ID виробника підсистеми"
+
+msgid "Subsystem ID"
+msgstr "ID підсистеми"
+
+msgid "Interrupt acknowledge"
+msgstr "Підтвердження переривання"
+
+msgid "Reading INTSTATUS clears it (measured)"
+msgstr "Зчитування INTSTATUS очищує його (вимірюється)"
+
+msgid "Writing 1 to INTSTATUS"
+msgstr "Запис 1 до INTSTATUS"
+
+msgid "SOFTRESET clears it"
+msgstr "SOFTRESET очищує його"
+
+msgid "Render time (microseconds)"
+msgstr "Час рендеру (у мікросекундах)"
+
+msgid "Debug: draw a marker tile at the frame origin"
+msgstr ""
+
+msgid "Logging"
+msgstr "Запис у журнал"
+
+msgid "Summary and speed every 100 frames"
+msgstr "Зведення та прискорити кожні 100 кадрів"
+
+msgid "Every render and interrupt"
+msgstr "Кожні рендер та переривання"
+
+msgid "Every register access"
+msgstr "Кожен доступ до регістрів"
+
+msgid "Dump N frames to powervr_dumps"
+msgstr "Здампувати N кадрів до powervr_dumps"
+
+msgid "Start dumping at frame"
+msgstr "Почати дамп на кадрі"
+
+msgid "S3 Scenic/MX2 MPEG decoder"
+msgstr "MPEG-декодер S3 Scenic/MX2"
+
+msgid "Scenic/MX2 video digitizer"
+msgstr "Відеодигітайзер Scenic/MX2"
+
+msgid "Direct LPB input"
+msgstr "Пряме введення LPB"
+
+msgid "Video input digitizer"
+msgstr "Дигітайзер відеовходу"
+
+msgid "Graphics Card"
+msgstr "Графічна карта"
+
+msgid "Graphics Adapter"
+msgstr "Графічний адаптер"
+
+msgid "Color Graphics Option"
+msgstr "Опція кольорової графіки"
+
+msgid "Video input decoder"
+msgstr "Декодер відеовходу"
+
+msgid "Model experimental RISC cache timing"
+msgstr "Змоделювати експеріментальний таймінг кешу RISC"
+
+msgid "Model shared VRAM timing"
+msgstr "Змоделювати спільну синхронізацію відеопам'яті"
+
+msgid "Model native RISC cache timing"
+msgstr "Змоделювати рідний таймінг кешу RISC"
+
+msgid "Keep DMA enabled across card soft reset"
+msgstr "Залишати DMA увімкненим під час програмного скидання картки"
+
+msgid "Allow packed RGB palette reads"
+msgstr "Дозволити зчитування упакованої RGB-палітри"
+
+msgid "Enable VPX 3225D video pixel decoder"
+msgstr "Увімкнути відеопіксельний декодер VPX 3225D"
+
+msgid "16-bit (bottom pins closed - AT-class 16-bit slots only)"
+msgstr ""
+"16-бітна (нижні контакти закриті - потрібне для 16-бітних слотів AT-класу)"
+
+msgid "A00 (Japanese)"
+msgstr "A00 (японське)"
+
+msgid "A02 (European)"
+msgstr "A02 (європейське)"
+
+msgid "FM radio"
+msgstr "FM-радіо"
+
+msgid "Odd raster brightness (200-line mode)"
+msgstr "Яскравість непарного растра (200-рядковий режим)"
+
+msgid "Linear interpolation (200-line graphics)"
+msgstr "Лінійна інтерполяція (200-рядкова графіка)"
+
+msgid "0% (black)"
+msgstr "0% (чорний)"
+
+msgid "Hardware Monitor"
+msgstr "Монітор апаратного обладнання"
+
+msgid "Generic"
+msgstr "Звичайний"
+
+msgid "RS-MIDI Sound Module"
+msgstr "Звуковий модуль RS-MIDI"
+
+msgid "Computer interface"
+msgstr "Інтерфейс комп'ютера"
+
+msgid "Any bit rate"
+msgstr "Будь-яка швидкість передачі даних"
+
+msgid "PC-1 (31250 bps, NEC PC-9800)"
+msgstr "PC-1 (31250 біт/с, NEC PC-9800)"
+
+msgid "PC-2 (38400 bps, IBM PC/AT)"
+msgstr "PC-2 (38400 біт/с, IBM PC/AT)"
+
+msgid "PC-9861K serial board"
+msgstr "Плата послідовних портів PC-9861K"
+
+msgid "Channel 2 (COM2) interrupt"
+msgstr "Переривання каналу 2 (COM2)"
+
+msgid "Channel 2 (COM2) bit rate (bps)"
+msgstr "Швидкість передачі даних каналу 2 (COM2) (біт/c)"
+
+msgid "Channel 3 (COM3) interrupt"
+msgstr "Переривання каналу 3 (COM3)"
+
+msgid "Channel 3 (COM3) bit rate (bps)"
+msgstr "Швидкість передачі даних каналу 3 (COM3) (біт/c)"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Плата PC-98 Window Accelerator"
+
+msgid "[C-BUS] NEC Window Accelerator Board B (PC-9801-85, S3 86c928)"
+msgstr "[C-BUS] Плата NEC Window Accelerator Board B (PC-9801-85, S3 86c928)"
+
+msgid "[C-BUS] NEC Window Accelerator Board B3 (PC-9801-96, Cirrus Logic GD5428)"
+msgstr "[C-BUS] Плата NEC Window Accelerator Board B3 (PC-9801-96, Cirrus Logic GD5428)"
+
+msgid "[MATE Local] NEC Window Accelerator Board A2 (PC-9821A-E11, Matrox MGA-II)"
+msgstr "[MATE Local] Плата NEC Window Accelerator Board A2 (PC-9821A-E11, Matrox MGA-II)"
+
+msgid "B3 VRAM window address (SW1-1, SW1-2)"
+msgstr "Адреса вікна відеопам'яті дляB3 (SW1-1, SW1-2)"
+
+msgid "OPN timer flag compatibility"
+msgstr ""
+
+msgid "TFTP folder:"
+msgstr ""
+
+msgid "Boot file:"
+msgstr ""
+
+msgid "Select TFTP folder"
+msgstr ""
+
+msgid "Select boot file"
 msgstr ""

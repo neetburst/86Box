@@ -14,6 +14,7 @@
  *          Overdoze,
  *          David Hrdlička, <hrdlickadavid@outlook.com>
  *          Jasmine Iwanek, <jriwanek@gmail.com>
+ *          Marcos Alves
  *
  *          Copyright 2008-2019 Sarah Walker.
  *          Copyright 2016-2019 Miran Grca.
@@ -21,6 +22,7 @@
  *          Copyright 2018-2019 David Hrdlička.
  *          Copyright 2021      Andreas J. Reichel.
  *          Copyright 2021-2025 Jasmine Iwanek.
+ *          Copyright 2026      Marcos Alves.
  *
  * NOTE:    Forcing config files to be in Unicode encoding breaks
  *          it on Windows XP, and possibly also Vista. Use the
@@ -39,6 +41,7 @@
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -56,6 +59,7 @@
 #include <86box/isamem.h>
 #include <86box/isarom.h>
 #include <86box/isartc.h>
+#include <86box/pcmcia.h>
 #include <86box/lpt.h>
 #include <86box/serial.h>
 #include <86box/hdd.h>
@@ -69,7 +73,11 @@
 #include <86box/gameport.h>
 #include <86box/keyboard.h>
 #include <86box/machine.h>
+#include <86box/weitek.h>
 #include <86box/mouse.h>
+#include <86box/mem.h>
+#include <86box/usb.h>
+#include <86box/fat_image.h>
 #include <86box/thread.h>
 #include <86box/network.h>
 #include <86box/scsi.h>
@@ -80,10 +88,15 @@
 #include <86box/rdisk.h>
 #include <86box/mo.h>
 #include <86box/scsi_tape.h>
+#include <86box/md.h>
 #include <86box/sound.h>
 #include <86box/midi.h>
 #include <86box/snd_mpu401.h>
 #include <86box/video.h>
+#include <86box/vid_video_input.h>
+#include <86box/fm_radio.h>
+#include <86box/tv_station.h>
+#include <86box/vid_capture.h>
 #include <86box/path.h>
 #include <86box/plat.h>
 #include <86box/plat_dir.h>
@@ -91,6 +104,7 @@
 #include <86box/snd_opl.h>
 #include <86box/version.h>
 #include <86box/plat_floppy_ioctl.h>
+#include <86box/vfio.h>
 
 #ifndef USE_SDL_UI
 /* Deliberate to not make the 86box.h header kitchen-sink. */
@@ -128,7 +142,51 @@ config_log(const char *fmt, ...)
 int new_loaded = 0;
 int kb_loaded  = 0;
 
+/* Returns the section to load a setting moved out of the "Emulator" section
+   from: the old section is only used when the new one does not have it. */
+static ini_section_t
+moved_setting_section(ini_section_t cat, const char *name)
+{
+    if (ini_has_entry(cat, name))
+        return cat;
+
+    return ini_find_section(global, "Emulator");
+}
+
 /* Load global configuration */
+static void
+load_global_general(void)
+{
+    ini_section_t cat = ini_find_section(global, "General");
+    new_loaded |= (cat != NULL);
+
+    char         *p;
+
+    p = ini_section_get_string(moved_setting_section(cat, "language"), "language", NULL);
+    if (p != NULL)
+        lang_id = plat_language_code(p);
+    else
+        lang_id = plat_language_code(DEFAULT_LANGUAGE);
+
+    color_scheme = ini_section_get_int(moved_setting_section(cat, "color_scheme"), "color_scheme", 0);
+
+    p = ini_section_get_string(cat, "ui_style", NULL);
+    if (p != NULL)
+        snprintf(ui_style, sizeof(ui_style), "%s", p);
+    else
+        ui_style[0] = '\0';
+}
+
+static void
+load_ffmpeg_path(ini_section_t emulator)
+{
+    const char *path = ini_section_get_string(emulator, "video_input_ffmpeg", "");
+
+    /* The INI reader skips empty values. A quoted empty string records an
+       explicit return to PATH discovery and prevents reimport from other VMs. */
+    snprintf(video_input_ffmpeg, sizeof(video_input_ffmpeg), "%s", strcmp(path, "\"\"") == 0 ? "" : path);
+}
+
 static void
 load_global_emulator(void)
 {
@@ -136,12 +194,6 @@ load_global_emulator(void)
     new_loaded |= (cat != NULL);
 
     char         *p;
-
-    p = ini_section_get_string(cat, "language", NULL);
-    if (p != NULL)
-        lang_id = plat_language_code(p);
-    else
-        lang_id = plat_language_code(DEFAULT_LANGUAGE);
 
     open_dir_usr_path = ini_section_get_int(cat, "open_dir_usr_path", 0);
 
@@ -151,11 +203,11 @@ load_global_emulator(void)
     confirm_reset = ini_section_get_int(cat, "confirm_reset", 1);
     confirm_exit  = ini_section_get_int(cat, "confirm_exit", 1);
     confirm_save  = ini_section_get_int(cat, "confirm_save", 1);
-    color_scheme  = ini_section_get_int(cat, "color_scheme", 0);
 
     vmm_disabled = ini_section_get_int(cat, "vmm_disabled", 0);
 
     chd_precache_level = ini_section_get_int(cat, "chd_precache_level", 0);
+    load_ffmpeg_path(cat);
 
     p = ini_section_get_string(cat, "vmm_path", NULL);
     if (p != NULL) {
@@ -169,6 +221,21 @@ load_global_emulator(void)
     } else {
         plat_get_vmm_dir(vmm_path_cfg, sizeof(vmm_path_cfg));
     }
+}
+
+static void
+load_global_sound(void)
+{
+    ini_section_t cat = ini_find_section(global, "Sound");
+    char         *p;
+
+    p = ini_section_get_string(cat, "sound_output_device", "");
+    strncpy(sound_output_device, p, sizeof(sound_output_device) - 1);
+    sound_output_device[sizeof(sound_output_device) - 1] = '\0';
+
+    p = ini_section_get_string(cat, "sound_resampler", "");
+    strncpy(sound_resampler, p, sizeof(sound_resampler) - 1);
+    sound_resampler[sizeof(sound_resampler) - 1] = '\0';
 }
 
 static void
@@ -202,8 +269,12 @@ load_global_keybinds(void)
         /* Check if the binding was marked as cleared */
         if (strcmp(p, "none") == 0)
             acc_keys[x].seq[0] = '\0';
-        /* If there's no binding in the file, leave it alone. */
-        else if (strcmp(p, "default") != 0) {
+        /* If there's no binding in the file, use the default one: the file may
+           be reloaded after another instance reset the binding. */
+        else if (strcmp(p, "default") == 0) {
+            strncpy(acc_keys[x].seq, def_acc_keys[x].seq, sizeof(acc_keys[x].seq) - 1);
+            acc_keys[x].seq[sizeof(acc_keys[x].seq) - 1] = '\0';
+        } else {
             /*
                It would be ideal to validate whether the user entered a
                valid combo at this point, but the Qt method for testing that is
@@ -212,9 +283,26 @@ load_global_keybinds(void)
                However, to improve the user experience, we should validate keys
                and erase any bad combos from config on mainwindow load.
              */
-            strcpy(acc_keys[x].seq, p);
+            strncpy(acc_keys[x].seq, p, sizeof(acc_keys[x].seq) - 1);
+            acc_keys[x].seq[sizeof(acc_keys[x].seq) - 1] = '\0';
         }
     }
+}
+
+static void
+load_global_manager(void)
+{
+    ini_section_t cat = ini_find_section(global, "Manager");
+    new_loaded |= (cat != NULL);
+
+    vmm_discord_presence = ini_section_get_int(cat, "discord_presence", 0);
+    if ((vmm_discord_presence < 0) || (vmm_discord_presence > 3))
+        vmm_discord_presence = 0;
+
+    vmm_update_check    = ini_section_get_int(cat, "update_check", 1);
+    vmm_regex_search    = ini_section_get_int(cat, "regex_search", 0);
+    vmm_window_remember = ini_section_get_int(cat, "window_remember", 0);
+    vmm_delete_to_trash = ini_section_get_int(cat, "delete_to_trash", 0);
 }
 
 static void
@@ -267,10 +355,14 @@ load_global(void)
     new_loaded = 0;
     kb_loaded  = 0;
 
+    load_global_general();
     load_global_emulator();
     load_global_input();
+    load_global_sound();
 
     load_global_keybinds();            /* Load shortcut keybinds */
+
+    load_global_manager();
 
     if (!new_loaded)
         load_global_legacy();
@@ -326,13 +418,16 @@ load_general(void)
 
     enable_overscan  = !!ini_section_get_int(cat, "enable_overscan", 0);
     vid_cga_contrast = !!ini_section_get_int(cat, "vid_cga_contrast", 0);
+    disable_doubling = !!ini_section_get_int(cat, "disable_doubling", 0);
     video_grayscale  = ini_section_get_int(cat, "video_grayscale", 0);
     video_graytype   = ini_section_get_int(cat, "video_graytype", 0);
 
-    force_10ms = !!ini_section_get_int(cat, "force_10ms", 0);
+    /* No longer configurable: always the default 1 ms frames. */
+    force_10ms = 0;
 
     rctrl_is_lalt = ini_section_get_int(cat, "rctrl_is_lalt", 0);
     update_icons  = ini_section_get_int(cat, "update_icons", 1);
+    usb_activity  = !!ini_section_get_int(cat, "usb_activity", 1);
 
     start_in_fullscreen |= ini_section_get_int(cat, "start_in_fullscreen", 0);
 
@@ -367,7 +462,8 @@ load_general(void)
     hide_tool_bar   = ini_section_get_int(cat, "hide_tool_bar", 0);
     sound_muted     = ini_section_get_int(cat, "sound_muted", 0);
 
-    enable_discord = !!ini_section_get_int(cat, "enable_discord", 0);
+    /* Discord integration has moved to the VM manager. */
+    ini_section_delete_var(cat, "enable_discord");
 
     video_vk_device = ini_section_get_int(cat, "video_vk_device", 0);
     video_framerate = ini_section_get_int(cat, "video_gl_framerate", -1);
@@ -388,6 +484,7 @@ load_general(void)
     }
 
     force_constant_mouse = ini_section_get_int(cat, "force_constant_mouse", 0);
+    pause_on_sleep        = !!ini_section_get_int(cat, "pause_on_sleep", 1);
     fdd_sounds_enabled = ini_section_get_int(cat, "fdd_sounds_enabled", 1);
 
     p = ini_section_get_string(cat, "uuid", NULL);
@@ -399,29 +496,76 @@ load_general(void)
     gdbstub_port = ini_section_get_int(cat, "gdbstub_port", 12345);
 }
 
-/* Load monitor section. */
+monitor_settings_t monitor_primary_settings;
+
+typedef struct monitor_config_t {
+    monitor_settings_t settings;
+    int id;
+    struct monitor_config_t *next;
+} monitor_config_t;
+
+static monitor_config_t *monitor_configs;
+
 static void
-load_monitor(int monitor_index)
+load_monitor(ini_section_t section, monitor_settings_t *settings)
 {
-    ini_section_t       cat;
-    char                name[512];
-    char                temp[512];
-    const char   *      p         = NULL;
-    monitor_settings_t *ms        = &monitor_settings[monitor_index];
-
-    sprintf(name, "Monitor #%i", monitor_index + 1);
-    sprintf(temp, "%i, %i, %i, %i", cx, cy, cw, ch);
-
-    cat = ini_find_section(config, name);
-
-    p = ini_section_get_string(cat, "window_coordinates", temp);
+    char fallback[64];
+    snprintf(fallback, sizeof(fallback), "%d, %d, %d, %d", cx, cy, cw, ch);
 
     if (window_remember) {
-        sscanf(p, "%i, %i, %i, %i", &ms->mon_window_x, &ms->mon_window_y,
-               &ms->mon_window_w, &ms->mon_window_h);
-        ms->mon_window_maximized = !!ini_section_get_int(cat, "window_maximized", 0);
-    } else
-        ms->mon_window_maximized = 0;
+        const char *coords = ini_section_get_string(section, "window_coordinates", fallback);
+        sscanf(coords, "%d, %d, %d, %d", &settings->mon_window_x, &settings->mon_window_y,
+               &settings->mon_window_w, &settings->mon_window_h);
+        settings->mon_window_maximized = !!ini_section_get_int(section, "window_maximized", 0);
+    }
+}
+
+monitor_settings_t *
+config_get_monitor_settings(int id)
+{
+    if (id == 0)
+        return &monitor_primary_settings;
+
+    if (config_mutex)
+        thread_wait_mutex(config_mutex);
+
+    monitor_config_t **link = &monitor_configs;
+    while (*link && (*link)->id < id)
+        link = &(*link)->next;
+
+    monitor_config_t *entry = *link;
+    if (!entry || entry->id != id) {
+        entry = calloc(1, sizeof(*entry));
+        if (!entry)
+            fatal("Unable to allocate monitor settings\n");
+        entry->id = id;
+        load_monitor(NULL, &entry->settings);
+        entry->next = *link;
+        *link = entry;
+    }
+
+    if (config_mutex)
+        thread_release_mutex(config_mutex);
+    return &entry->settings;
+}
+
+static void
+load_monitor_section(const char *name, ini_section_t section)
+{
+    static const char prefix[] = "Monitor #";
+    const char *number = name + sizeof(prefix) - 1;
+    char *end;
+
+    if (strncmp(name, prefix, sizeof(prefix) - 1))
+        return;
+    if (*number < '1' || *number > '9')
+        return;
+
+    long display = strtol(number, &end, 10);
+    if (*end || display <= 0 || display >= INT_MAX)
+        return;
+
+    load_monitor(section, config_get_monitor_settings((int) display - 1));
 }
 
 /* Load "Machine" section. */
@@ -429,7 +573,7 @@ load_monitor(int monitor_index)
    loads something else in its place (the first machine, or nothing for a
    card), and saving the configuration then loses what it named. */
 #define CONFIG_UNSUPPORTED_SHOWN 5
-static char config_unsupported_list[CONFIG_UNSUPPORTED_SHOWN + 1][160];
+static ui_unsupported_hardware_t config_unsupported_list[CONFIG_UNSUPPORTED_SHOWN + 1];
 static int  config_unsupported_count   = 0;
 static int  config_unsupported_machine = 0;
 
@@ -437,8 +581,11 @@ static void
 config_unsupported(int kind, const char *name)
 {
     if (config_unsupported_count <= CONFIG_UNSUPPORTED_SHOWN)
-        snprintf(config_unsupported_list[config_unsupported_count], sizeof(config_unsupported_list[0]),
-                 plat_get_string(kind), name);
+    {
+        ui_unsupported_hardware_t *item = &config_unsupported_list[config_unsupported_count];
+        item->kind = kind;
+        snprintf(item->name, sizeof(item->name), "%s", name);
+    }
     config_unsupported_count++;
 }
 
@@ -453,55 +600,14 @@ config_known(int id, int kind, const char *name)
     return id;
 }
 
-/* Append to a message, stopping at the end of the buffer: snprintf returns
-   what it would have written, so its return added up can pass the end. */
-static void
-config_msg_append(char *msg, size_t size, size_t *len, const char *fmt, ...)
-{
-    va_list ap;
-    int     n;
-
-    if (*len >= (size - 1))
-        return;
-
-    va_start(ap, fmt);
-    n = vsnprintf(msg + *len, size - *len, fmt, ap);
-    va_end(ap);
-
-    if (n > 0)
-        *len = ((*len + n) < size) ? (*len + n) : (size - 1);
-}
-
-/* Ask whether to go on loading a configuration naming hardware this build
-   does not have; returns 0 when the user chose not to. */
+/* Defer the warning and decision to the UI after collecting missing names. */
 static int
 config_ask_unsupported(void)
 {
-    char   msg[2048];
-    size_t len = 0;
-
     if (config_unsupported_count == 0)
         return 1;
 
-    msg[0] = '\0';
-    config_msg_append(msg, sizeof(msg), &len, "%s\n\n", plat_get_string(STRING_UNSUPPORTED_TEXT));
-    /* Five are listed, or six rather than "and 1 other": past that, how
-       many more there are. */
-    const int listed = (config_unsupported_count <= (CONFIG_UNSUPPORTED_SHOWN + 1)) ?
-                           config_unsupported_count : CONFIG_UNSUPPORTED_SHOWN;
-    for (int i = 0; i < listed; i++)
-        config_msg_append(msg, sizeof(msg), &len, "%s\n", config_unsupported_list[i]);
-    if (config_unsupported_count > listed) {
-        config_msg_append(msg, sizeof(msg), &len, plat_get_string(STRING_UNSUPPORTED_OTHERS), config_unsupported_count - listed);
-        config_msg_append(msg, sizeof(msg), &len, "\n");
-    }
-    config_msg_append(msg, sizeof(msg), &len, "\n%s\n\n%s",
-                      plat_get_string(!config_unsupported_machine ? STRING_UNSUPPORTED_REMOVE :
-                                      (config_unsupported_count > 1) ? STRING_UNSUPPORTED_REPLACE_REMOVE :
-                                                                       STRING_UNSUPPORTED_REPLACE),
-                      plat_get_string(STRING_UNSUPPORTED_CONTINUE));
-
-    return ui_msgbox_header(MBX_WARNING | MBX_QUESTION_YN, plat_get_string(STRING_UNSUPPORTED_TITLE), msg) == 1;
+    return ui_confirm_unsupported_hardware(config_unsupported_list, config_unsupported_count, config_unsupported_machine);
 }
 
 static void
@@ -615,6 +721,16 @@ load_machine(void)
 
     cpu_override             = ini_section_get_int(cat, "cpu_override", 0);
     cpu_override_interpreter = ini_section_get_int(cat, "cpu_override_interpreter", 0);
+    cpu_legacy_808x          = ini_section_get_int(cat, "cpu_legacy_808x", 0);
+    cpu_debug_regs_486       = !!ini_section_get_int(cat, "cpu_debug_regs_486", 0);
+    weitek_fpu               = !!ini_section_get_int(cat, "weitek_fpu", 0);
+    /* Migration */
+    if (!weitek_fpu) {
+        weitek_fpu           = !!ini_section_get_int(cat, "weitek_3167", 0);
+        if (!weitek_fpu)
+            weitek_fpu       = !!ini_section_get_int(cat, "weitek_4167", 0);
+    }
+
     cpu_f                    = NULL;
     p                        = ini_section_get_string(cat, "cpu_family", NULL);
     if (p) {
@@ -686,10 +802,19 @@ load_machine(void)
     if (mem_size > machine_get_max_ram(machine))
         mem_size = machine_get_max_ram(machine);
 
+    /* PC-98 factory RAM includes 640 KiB conventional memory.  In particular
+       the RA must not inherit the generic 64 KiB default from an empty INI. */
+    if (IS_ARCH(machine, MACHINE_PC98) && mem_size < machine_get_min_ram(machine))
+        mem_size = machine_get_min_ram(machine);
+
     cpu_use_dynarec = !!ini_section_get_int(cat, "cpu_use_dynarec", 0);
     fpu_softfloat = !!ini_section_get_int(cat, "fpu_softfloat", 0);
     if ((fpu_type != FPU_NONE) && machine_has_flags(machine, MACHINE_SOFTFLOAT_ONLY))
         fpu_softfloat = 1;
+    /* A board with no coprocessor socket cannot take an external FPU. */
+    if ((fpu_type != FPU_NONE) && (fpu_type != FPU_INTERNAL) &&
+        machine_has_flags(machine, MACHINE_NO_FPU_SOCKET))
+        fpu_type = FPU_NONE;
 
     p = ini_section_get_string(cat, "time_sync", NULL);
     if (p != NULL) {
@@ -704,9 +829,18 @@ load_machine(void)
     } else
         time_sync = TIME_SYNC_ENABLED;
 
+    time_offset_years = ini_section_get_int(cat, "time_offset_years", 0);
+    time_fixed_year   = ini_section_get_int(cat, "time_fixed_year", 0);
+    /* Prefer fixed year if both are present. */
+    if (time_fixed_year != 0 && time_offset_years != 0)
+        time_offset_years = 0;
+    time_keep_date    = !!ini_section_get_int(cat, "time_keep_date", 0);
+
     pit_mode = ini_section_get_int(cat, "pit_mode", -1);
 
     cpu_dyn_accurate_fpu_env = ini_section_get_int(cat, "cpu_dyn_accurate_fpu_env", 0);
+    /* No longer configurable: always linked. */
+    cpu_dyn_block_link = 1;
 }
 
 /* Load "Video" section. */
@@ -797,16 +931,20 @@ load_video(void)
         }
     }
 
-    if (((gfxcard[0] == VID_INTERNAL) && machine_has_flags(machine, MACHINE_VIDEO_8514A)) ||
-        video_card_get_flags(gfxcard[0]) == VIDEO_FLAG_TYPE_8514)
+    if (video_get_primary_flags(machine, gfxcard[0]) == VIDEO_FLAG_TYPE_8514)
         ini_section_delete_var(cat, "8514a");
 
+    if (video_get_primary_flags(machine, gfxcard[0]) == VIDEO_FLAG_TYPE_DA2)
+        ini_section_delete_var(cat, "da2");
+
     voodoo_enabled                   = !!ini_section_get_int(cat, "voodoo", 0);
+    powervr_enabled                  = !!ini_section_get_int(cat, "powervr", 0);
     ibm8514_standalone_enabled       = !!ini_section_get_int(cat, "8514a", 0);
     ibm8514_active                   = ibm8514_standalone_enabled;
     xga_standalone_enabled           = !!ini_section_get_int(cat, "xga", 0);
     xga_active                       = xga_standalone_enabled;
     da2_standalone_enabled           = !!ini_section_get_int(cat, "da2", 0);
+    pc98_wab_enabled                = !!ini_section_get_int(cat, "pc98_wab", 0);
     show_second_monitors             = !!ini_section_get_int(cat, "show_second_monitors", 1);
     video_fullscreen_scale_maximized = !!ini_section_get_int(cat, "video_fullscreen_scale_maximized", 0);
 
@@ -816,11 +954,10 @@ load_video(void)
     vid_cga_comp_hue        = ini_section_get_int(cat, "vid_cga_comp_hue", 0);
     vid_cga_comp_saturation = ini_section_get_int(cat, "vid_cga_comp_saturation", 100);
 
-    // TODO
-    for (uint8_t i = 1; i < GFXCARD_MAX; i ++) {
-        p = ini_section_get_string(cat, "gfxcard_2", NULL);
-        if (!p)
-            p = "none";
+    for (int i = 1; i < GFXCARD_MAX; i++) {
+        char key[32];
+        snprintf(key, sizeof(key), "gfxcard_%d", i + 1);
+        p = ini_section_get_string(cat, key, "none");
         const device_t *gfx_dev = video_get_video_from_old_internal_name(p);
         if (gfx_dev == NULL)
             gfxcard[i] = config_known(video_get_video_from_internal_name(p), STRING_UNSUPPORTED_VIDEO, p);
@@ -848,21 +985,30 @@ load_input_devices(void)
     p = ini_section_get_string(cat, "keyboard_type", NULL);
     if (p != NULL)
         keyboard_type = config_known(keyboard_get_from_internal_name(p), STRING_UNSUPPORTED_KEYBOARD, p);
-    else if (machines[machine].init == machine_xt_pc5086_init)
-        keyboard_type = KEYBOARD_TYPE_PC_XT;
-    else if (machine_has_bus(machine, MACHINE_BUS_PS2_PORTS)) {
-        if (machine_has_flags(machine, MACHINE_KEYBOARD_JIS))
+    else {
+        /* A machine that comes with a keyboard of its own offers that one by
+           default, whatever its bus might have suggested otherwise. */
+        const device_t *kbd = machine_get_kbd_device(machine);
+
+        if (kbd == &keyboard_pc_xt_device)
+            keyboard_type = KEYBOARD_TYPE_PC_XT;
+        else if (kbd == &keyboard_ps55_device)
             keyboard_type = KEYBOARD_TYPE_PS55;
-        else
-            keyboard_type = KEYBOARD_TYPE_PS2;
-    } else if (machine_has_bus(machine, MACHINE_BUS_ISA16) ||
-               machine_has_bus(machine, MACHINE_BUS_PCI)) {
-        if (machine_has_flags(machine, MACHINE_KEYBOARD_JIS))
+        else if (kbd == &keyboard_ax_device)
             keyboard_type = KEYBOARD_TYPE_AX;
-        else
+        else if (kbd == &keyboard_lk250_device)
+            keyboard_type = KEYBOARD_TYPE_INTERNAL;
+        else if (machine_has_bus(machine, MACHINE_BUS_PS2_PORTS))
+            keyboard_type = KEYBOARD_TYPE_PS2;
+        else if (machine_has_bus(machine, MACHINE_BUS_ISA16) ||
+                 machine_has_bus(machine, MACHINE_BUS_PCI))
             keyboard_type = KEYBOARD_TYPE_AT;
-    } else
-        keyboard_type = KEYBOARD_TYPE_PC_XT;
+        else
+            keyboard_type = KEYBOARD_TYPE_PC_XT;
+    }
+
+    p = ini_section_get_string(cat, "keyboard_repeat", NULL);
+    keyboard_repeat_mode = ((p != NULL) && !strcmp(p, "host")) ? KEYBOARD_REPEAT_HOST : KEYBOARD_REPEAT_EMULATED;
 
     p = ini_section_get_string(cat, "mouse_type", NULL);
     if (p != NULL) {
@@ -975,6 +1121,33 @@ load_sound(void)
     char          temp[512];
     char         *p;
 
+    /* Migrate the separate AWE64D models to the model setting of one card. */
+    static const struct {
+        const char *internal_name;
+        int         model;
+    } awe64d_models[] = {
+        { "emu8008_ct4600", 0x0010 },
+        { "emu8008_ct4650", 0x0030 },
+        { "emu8008_ct4655", 0x0031 }
+    };
+    for (int i = 0; i < SOUND_CARD_MAX; i++) {
+        if (i)
+            sprintf(temp, "sndcard%i", i + 1);
+        else
+            strcpy(temp, "sndcard");
+        p = ini_section_get_string(cat, temp, NULL);
+        if (p == NULL)
+            continue;
+        for (int j = 0; j < (sizeof(awe64d_models) / sizeof(awe64d_models[0])); j++) {
+            if (strcmp(p, awe64d_models[j].internal_name))
+                continue;
+            ini_section_set_string(cat, temp, "sb_awe64d");
+            sprintf(temp, "Sound Blaster AWE64D #%i", i + 1);
+            ini_section_set_int(ini_find_or_create_section(config, temp), "model", awe64d_models[j].model);
+            break;
+        }
+    }
+
     p = ini_section_get_string(cat, "sndcard", NULL);
     if (p != NULL)
         sound_card_current[0] = config_known(sound_card_get_from_internal_name(p), STRING_UNSUPPORTED_SOUND, p);
@@ -1050,16 +1223,7 @@ load_sound(void)
     }
 
 
-    memset(temp, '\0', sizeof(temp));
-    p = ini_section_get_string(cat, "sound_type", "float");
-    if (strlen(p) > 511)
-        fatal("Configuration: Length of sound_type is more than 511\n");
-    else
-        strncpy(temp, p, 511);
-    if (!strcmp(temp, "float") || !strcmp(temp, "1"))
-        sound_is_float = 1;
-    else
-        sound_is_float = 0;
+    ini_section_delete_var(cat, "sound_type");
 
     p = ini_section_get_string(cat, "fm_driver", "nuked");
     if (!strcmp(p, "ymfm")) {
@@ -1067,6 +1231,9 @@ load_sound(void)
     } else {
         fm_driver = FM_DRV_NUKED;
     }
+
+    p          = ini_section_get_string(cat, "cms_driver", "saasound");
+    cms_legacy = !strcmp(p, "legacy");
 
     memset(sound_input_dev_name, '\0', sizeof(sound_input_dev_name));
     p = ini_section_get_string(cat, "sound_input_dev_name", "");
@@ -1077,17 +1244,15 @@ load_sound(void)
 
     sound_input_enabled = !!ini_section_get_int(cat, "sound_input_enabled", 0);
 
-    p = ini_section_get_string(cat, "sound_output_device", "");
-    strncpy(sound_output_device, p, sizeof(sound_output_device) - 1);
-    sound_output_device[sizeof(sound_output_device) - 1] = '\0';
-
-    sound_sample_rate = ini_section_get_int(cat, "sound_sample_rate", FREQ_48000);
-    if (sound_sample_rate != FREQ_44100 && sound_sample_rate != FREQ_48000)
-        sound_sample_rate = FREQ_48000;
+    /* The host rate follows the guest, this is only the rate sources start at and the most they run at. */
+    sound_sample_rate = FREQ_48000;
+    ini_section_delete_var(cat, "sound_sample_rate");
 
     sb_input_rate = ini_section_get_int(cat, "sound_input_rate", FREQ_44100);
     if (sb_input_rate != FREQ_44100 && sb_input_rate != FREQ_48000)
         sb_input_rate = FREQ_44100;
+
+    fm_radio_load_ini(config);
 }
 
 /* Load "Network" section. */
@@ -1218,6 +1383,20 @@ load_network(void)
             nc->slirp_net[0] = '\0';
         }
 
+        sprintf(temp, "net_%02i_slirp_8023_rx", c + 1);
+        nc->slirp_8023_rx = (nc->net_type == NET_TYPE_SLIRP) && ini_section_get_int(cat, temp, 0);
+
+        nc->slirp_tftp_path[0] = '\0';
+        nc->slirp_bootfile[0]  = '\0';
+        if (nc->net_type == NET_TYPE_SLIRP) {
+            snprintf(temp, sizeof(temp), "net_%02i_tftp_path", c + 1);
+            p = ini_section_get_string(cat, temp, "");
+            snprintf(nc->slirp_tftp_path, sizeof(nc->slirp_tftp_path), "%s", p ? p : "");
+            snprintf(temp, sizeof(temp), "net_%02i_bootfile", c + 1);
+            p = ini_section_get_string(cat, temp, "");
+            snprintf(nc->slirp_bootfile, sizeof(nc->slirp_bootfile), "%s", p ? p : "");
+        }
+
         sprintf(temp, "net_%02i_secret", c + 1);
         p = ini_section_get_string(cat, temp, NULL);
         strncpy(nc->secret, p ? p : "", sizeof(nc->secret) - 1);
@@ -1236,6 +1415,25 @@ load_network(void)
                                               NET_LINK_100_HD | NET_LINK_100_FD |
                                               NET_LINK_1000_HD | NET_LINK_1000_FD));
     }
+}
+
+/* Whether a COM port is enabled when the config doesn't say.  COM1 and COM2
+ * are, except on a PC-98, where COM2 is a channel of an optional PC-9861K
+ * expansion board and stays off until it is enabled.  On the PC-9821Xe10,
+ * COM4 is the 2nd CCU on the mainboard, which its firmware reports whatever
+ * the setting (the ITF sets bit 3 of F800:0E91h in shadow RAM, and Windows
+ * 95's detection reads it), so it is on unless switched off. */
+static int
+serial_default_enabled(int c)
+{
+    if (c == 0)
+        return 1;
+    if (c == 1)
+        return !machine_has_bus(machine, MACHINE_PC98);
+    if (c == 3)
+        return machine_has_bus(machine, MACHINE_PC98) && machine_pc98_com_available(machine, 3);
+
+    return 0;
 }
 
 /* Load "Ports" section. */
@@ -1261,7 +1459,7 @@ load_ports(void)
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        com_ports[c].enabled = !!ini_section_get_int(cat, temp, (c >= 2) ? 0 : 1);
+        com_ports[c].enabled = !!ini_section_get_int(cat, temp, serial_default_enabled(c));
 
         /* Get old serial passthrough enable. */
         sprintf(temp, "serial%d_passthrough_enabled", c + 1);
@@ -1340,6 +1538,20 @@ load_ports(void)
             lpt_ports[c].device = config_known(char_get_from_internal_name(!strcmp(p, "lpt_loopback") ? "loopback" : p, DEVICE_LPT),
                                                STRING_UNSUPPORTED_PARALLEL, p);
         }
+    }
+
+    p             = ini_section_get_string(cat, "usb_card", "none");
+    usb_card_type = usb_card_get_from_internal_name(p);
+    p             = ini_section_get_string(cat, "usb_hub", "none");
+    usb_hub_type  = usb_hub_get_from_internal_name(p);
+    p             = ini_section_get_string(cat, "usb_msd", "none");
+    usb_msd_type  = usb_msd_get_from_internal_name(p);
+
+    for (int i = 0; i < USB_SLOTS; i++) {
+        sprintf(temp, "%s_connected", usb_slot_internal_name(i));
+        usb_slot_want(i, !!ini_section_get_int(cat, temp, 1));
+        sprintf(temp, "%s_port", usb_slot_internal_name(i));
+        usb_slot_set_port(i, ini_section_get_string(cat, temp, ""));
     }
 
 #if 0
@@ -1469,6 +1681,51 @@ load_image_file(char *dest, char *p, uint8_t *ui_wp)
     return ret;
 }
 
+/* Load "USB flash drives" section: which image is in which USB port, and
+   the recent images. A write-protected stick's image path carries the
+   wp:// prefix, as removable media images do. */
+static void
+load_usb_flash_drives(void)
+{
+    ini_section_t cat = ini_find_section(config, "USB flash drives");
+    char         *p;
+    char         *port;
+    char          temp[512];
+    char          fn[MAX_IMAGE_PATH_LEN];
+    uint8_t       wp;
+
+    usb_flash_cfg_clear();
+
+    for (int c = 0; c < USB_PORTS_MAX; c++) {
+        sprintf(temp, "usb_flash_%02i_port", c + 1);
+        port = ini_section_get_string(cat, temp, "");
+        sprintf(temp, "usb_flash_%02i_fn", c + 1);
+        p = ini_section_get_string(cat, temp, "");
+        if ((port[0] == 0x00) || (p[0] == 0x00) || !strcmp(p, usr_path))
+            continue;
+
+        if (load_image_file(fn, p, NULL))
+            fatal("Configuration: Length of usb_flash_%02i_fn is more than %i\n", c + 1, MAX_IMAGE_PATH_LEN - 1);
+
+        wp = 0;
+        if (strstr(fn, "wp://") == fn) {
+            memmove(fn, fn + 5, strlen(fn + 5) + 1);
+            wp = 1;
+        }
+        usb_flash_cfg_set(c, port, fn, wp);
+    }
+
+    for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+        sprintf(temp, "usb_flash_image_history_%02i", i + 1);
+        p = ini_section_get_string(cat, temp, NULL);
+        if (p == NULL)
+            continue;
+        if (load_image_file(fn, p, NULL))
+            fatal("Configuration: Length of usb_flash_image_history_%02i is more than %i\n", i + 1, MAX_IMAGE_PATH_LEN - 1);
+        usb_flash_history_set(i, fn);
+    }
+}
+
 /* Load "Storage Controllers" section. */
 static void
 load_storage_controllers(void)
@@ -1493,7 +1750,7 @@ load_storage_controllers(void)
             }
             scsi_card_current[c] = config_known(scsi_card_get_from_internal_name(p), STRING_UNSUPPORTED_SCSI, p);
         } else
-            scsi_card_current[c] = 0;
+            scsi_card_current[c] = SCSI_CARD_NONE;
     }
 
     p = ini_section_get_string(cat, "fdc", NULL);
@@ -1529,9 +1786,13 @@ load_storage_controllers(void)
         sprintf(temp, "hdc_%d", c + 1);
 
         p = ini_section_get_string(cat, temp, NULL);
-        if (p != NULL)
-            hdc_current[c] = config_known(hdc_get_from_internal_name(p), STRING_UNSUPPORTED_HDC, p);
-        else
+        if (p != NULL) {
+            /* The integrated ESDI controller became a planar device, so a config
+               that picked this from the list now means the Internal controller. */
+            const char *hdc_name = !strcmp(p, "esdi_integrated_mca") ? "internal" : p;
+
+            hdc_current[c] = config_known(hdc_get_from_internal_name(hdc_name), STRING_UNSUPPORTED_HDC, hdc_name);
+        } else
             hdc_current[c] = -1;
     }
 
@@ -1572,18 +1833,23 @@ load_storage_controllers(void)
     }
     ini_section_delete_var(cat, "hdc");
 
+    /* Apply the PC-98 card compatibility check after migrating legacy HDC keys. */
     for (int c = min; c < HDC_MAX; c++) {
         if (hdc_current[c] == -1) {
             if ((c == 0) && machine_has_flags(machine, MACHINE_HDC))
                 hdc_current[c] = 1;
             else
                 hdc_current[c] = 0;
-        }
+        } else if (hdc_current[c] > HDC_INTERNAL && IS_ARCH(machine, MACHINE_PC98) &&
+                   !device_is_valid(hdc_get_device(hdc_current[c]), machine))
+            hdc_current[c] = HDC_NONE;
     }
 
     p = ini_section_get_string(cat, "cdrom_interface", NULL);
     if (p != NULL)
         cdrom_interface_current = config_known(cdrom_interface_get_from_internal_name(p), STRING_UNSUPPORTED_CDROM_INTERFACE, p);
+
+    ide_turbo = !!ini_section_get_int(cat, "ide_turbo", 0);
 
     /* The floppy tape is configured from the Tape drives tab now; the old
        keys are stale and get cleaned up. */
@@ -1652,7 +1918,7 @@ load_storage_controllers(void)
         ini_section_delete_var(cat, "cassette_ui_writeprot");
     }
 
-    for (int c = 0; c < 2; c++) {
+    for (int c = 0; c < CART_NUM; c++) {
         sprintf(temp, "cartridge_%02i_fn", c + 1);
         p = ini_section_get_string(cat, temp, "");
 
@@ -1729,6 +1995,14 @@ load_hard_disks(void)
                 max_tracks = 2047;
                 break;
 
+            case HDD_BUS_SASI:
+                /* Host-image CHS only.  The PC-9801-27 wrapper
+                 * supplies the guest-visible SASI geometry. */
+                max_spt    = 255;
+                max_hpc    = 255;
+                max_tracks = 266305;
+                break;
+
             case HDD_BUS_XTA:
                 max_spt    = 63;
                 max_hpc    = 16;
@@ -1742,6 +2016,7 @@ load_hard_disks(void)
                 break;
 
             case HDD_BUS_IDE:
+            case HDD_BUS_LPT:
                 max_spt    = 255;
                 max_hpc    = 255;
                 max_tracks = 266305;
@@ -1768,6 +2043,7 @@ load_hard_disks(void)
             case HDD_BUS_ESDI:
             case HDD_BUS_ATAPI:
             case HDD_BUS_SCSI:
+            case HDD_BUS_LPT:
                 sprintf(tmp2, "1997_5400rpm");
                 break;
             default:
@@ -1796,6 +2072,13 @@ load_hard_disks(void)
         else
             ini_section_delete_var(cat, temp);
 
+        /* SASI */
+        sprintf(temp, "hdd_%02i_sasi_channel", c + 1);
+        if (hdd[c].bus_type == HDD_BUS_SASI)
+            hdd[c].sasi_channel = !!ini_section_get_int(cat, temp, c & 1);
+        else
+            ini_section_delete_var(cat, temp);
+
         /* ESDI */
         sprintf(temp, "hdd_%02i_esdi_channel", c + 1);
         if (hdd[c].bus_type == HDD_BUS_ESDI)
@@ -1816,6 +2099,21 @@ load_hard_disks(void)
 
             if (hdd[c].ide_channel >= IDE_DRIVES_MAX)
                 hdd[c].ide_channel = IDE_DRIVES_MAX - 1;
+        } else
+            ini_section_delete_var(cat, temp);
+
+        /* Parallel port */
+        sprintf(temp, "hdd_%02i_lpt_port", c + 1);
+        if (hdd[c].bus_type == HDD_BUS_LPT) {
+            hdd[c].channel = ini_section_get_int(cat, temp, 0);
+            if (hdd[c].channel >= PARALLEL_MAX)
+                hdd[c].channel = PARALLEL_MAX - 1;
+        } else
+            ini_section_delete_var(cat, temp);
+        sprintf(temp, "hdd_%02i_lpt_bridge", c + 1);
+        if (hdd[c].bus_type == HDD_BUS_LPT) {
+            p = ini_section_get_string(cat, temp, "on26");
+            hdd[c].lpt_bridge = hdd_lpt_bridge_get_from_internal_name(p);
         } else
             ini_section_delete_var(cat, temp);
 
@@ -1889,10 +2187,19 @@ load_hard_disks(void)
             sprintf(temp, "hdd_%02i_xta_channel", c + 1);
             ini_section_delete_var(cat, temp);
 
+            sprintf(temp, "hdd_%02i_sasi_channel", c + 1);
+            ini_section_delete_var(cat, temp);
+
             sprintf(temp, "hdd_%02i_esdi_channel", c + 1);
             ini_section_delete_var(cat, temp);
 
             sprintf(temp, "hdd_%02i_ide_channel", c + 1);
+            ini_section_delete_var(cat, temp);
+
+            sprintf(temp, "hdd_%02i_lpt_port", c + 1);
+            ini_section_delete_var(cat, temp);
+
+            sprintf(temp, "hdd_%02i_lpt_bridge", c + 1);
             ini_section_delete_var(cat, temp);
 
             sprintf(temp, "hdd_%02i_scsi_location", c + 1);
@@ -1925,6 +2232,7 @@ load_floppy_and_cdrom_drives(void)
 
     memset(temp, 0x00, sizeof(temp));
     for (c = 0; c < FDD_NUM; c++) {
+        fdd_drive_t *drv = &drives[c];
         sprintf(temp, "fdd_%02i_type", c + 1);
 
         p = ini_section_get_string(cat, temp, (c < 2) ? "525_2dd" : "none");
@@ -1934,13 +2242,13 @@ load_floppy_and_cdrom_drives(void)
             d = fdd_get_from_internal_name("35_2hd");
         else
             d = fdd_get_from_internal_name(p);
-        fdd_set_type(c, d);
-        if (fdd_get_type(c) > 13)
-            fdd_set_type(c, 13);
+        fdd_set_type(&drives[c], d);
+        if (fdd_get_type(&drives[c]) > 13)
+            fdd_set_type(&drives[c], 13);
 
         sprintf(temp, "fdd_%02i_writeprot", c + 1);
-        ui_writeprot[c] = !!ini_section_get_int(cat, temp, 0);
-        if (ui_writeprot[c] == 0)
+        drv->read_only = !!ini_section_get_int(cat, temp, 0);
+        if (drv->read_only == 0)
             ini_section_delete_var(cat, temp);
 
         sprintf(temp, "fdd_%02i_fn", c + 1);
@@ -1950,35 +2258,35 @@ load_floppy_and_cdrom_drives(void)
             p[0] = 0x00;
 
         if (p[0] != 0x00) {
-            if (load_image_file(floppyfns[c], p, (uint8_t *) &(ui_writeprot[c])))
+            if (load_image_file(drv->image_path, p, (uint8_t *) &drv->read_only))
                 fatal("Configuration: Length of fdd_%02i_fn is more than 511\n", c + 1);
         }
 
 #if defined(ENABLE_CONFIG_LOG) && (ENABLE_CONFIG_LOG == 2)
         if (*p != '\0')
-            config_log("Floppy%d: %s\n", c, floppyfns[c]);
+            config_log("Floppy%d: %s\n", c, drv->image_path);
 #endif
 
         sprintf(temp, "fdd_%02i_turbo", c + 1);
-        fdd_set_turbo(c, !!ini_section_get_int(cat, temp, 0));
+        fdd_set_turbo(&drives[c], !!ini_section_get_int(cat, temp, 0));
         sprintf(temp, "fdd_%02i_check_bpb", c + 1);
-        fdd_set_check_bpb(c, !!ini_section_get_int(cat, temp, 1));
+        fdd_set_check_bpb(&drives[c], !!ini_section_get_int(cat, temp, 1));
 
         /* Check whether each value is default, if yes, delete it so that only
            non-default values will later be saved. */
-        if (fdd_get_type(c) == ((c < 2) ? 2 : 0)) {
+        if (fdd_get_type(&drives[c]) == ((c < 2) ? 2 : 0)) {
             sprintf(temp, "fdd_%02i_type", c + 1);
             ini_section_delete_var(cat, temp);
         }
-        if (strlen(floppyfns[c]) == 0) {
+        if (strlen(drv->image_path) == 0) {
             sprintf(temp, "fdd_%02i_fn", c + 1);
             ini_section_delete_var(cat, temp);
         }
-        if (fdd_get_turbo(c) == 0) {
+        if (fdd_get_turbo(&drives[c]) == 0) {
             sprintf(temp, "fdd_%02i_turbo", c + 1);
             ini_section_delete_var(cat, temp);
         }
-        if (fdd_get_check_bpb(c) == 1) {
+        if (fdd_get_check_bpb(&drives[c]) == 1) {
             sprintf(temp, "fdd_%02i_check_bpb", c + 1);
             ini_section_delete_var(cat, temp);
         }
@@ -1989,21 +2297,21 @@ load_floppy_and_cdrom_drives(void)
             d = fdd_audio_get_profile_by_internal_name("panasonic_ju4755_40t");
         else
             d = fdd_audio_get_profile_by_internal_name(p);
-        fdd_set_audio_profile(c, d);
+        fdd_set_audio_profile(&drives[c], d);
 #else
-        fdd_set_audio_profile(c, 0);
+        fdd_set_audio_profile(&drives[c], 0);
 #endif
 
         sprintf(temp, "fdd_%02i_host_device", c + 1);
         p = ini_section_get_string(cat, temp, "");
-        fdd_set_host_device(c, p);
+        fdd_set_host_device(&drives[c], p);
 
         for (int i = 0; i < MAX_PREV_IMAGES; i++) {
-            fdd_image_history[c][i] = (char *) calloc((MAX_IMAGE_PATH_LEN + 1) << 1, sizeof(char));
+            drv->image_history[i] = (char *) calloc((MAX_IMAGE_PATH_LEN + 1) << 1, sizeof(char));
             sprintf(temp, "fdd_%02i_image_history_%02i", c + 1, i + 1);
             p = ini_section_get_string(cat, temp, NULL);
             if (p) {
-                if (load_image_file(fdd_image_history[c][i], p, NULL))
+                if (load_image_file(drv->image_history[i], p, NULL))
                     fatal("Configuration: Length of fdd_%02i_image_history_%02i is more "
                           "than %i\n", c + 1, i + 1, MAX_IMAGE_PATH_LEN - 1);
             }
@@ -2033,11 +2341,22 @@ load_floppy_and_cdrom_drives(void)
         sprintf(temp, "cdrom_%02i_speed", c + 1);
         cdrom[c].speed = ini_section_get_int(cat, temp, 8);
 
+        sprintf(temp, "cdrom_%02i_dvd_speed", c + 1);
+        cdrom[c].dvd_speed = ini_section_get_int(cat, temp, 2);
+
+        sprintf(temp, "cdrom_%02i_hd_speed", c + 1);
+        cdrom[c].hd_speed = ini_section_get_int(cat, temp, 1);
+
+        sprintf(temp, "cdrom_%02i_restricted_capacity", c + 1);
+        cdrom[c].restricted_capacity = ini_section_get_int(cat, temp, 1);
+
         sprintf(temp, "cdrom_%02i_no_check", c + 1);
         cdrom[c].no_check = ini_section_get_int(cat, temp, 0);
 
         sprintf(temp, "cdrom_%02i_type", c + 1);
-        p = ini_section_get_string(cat, temp, cdrom[c].bus_type == CDROM_BUS_PHILIPS ? "philips_cm205" :
+        p = ini_section_get_string(cat, temp, cdrom[c].bus_type == CDROM_BUS_SONY ? "sony_cdu31a" :
+                                       cdrom[c].bus_type == CDROM_BUS_CM100 ? "philips_cm100" :
+                                       cdrom[c].bus_type == CDROM_BUS_PHILIPS ? "philips_cm205" :
                                        cdrom[c].bus_type == CDROM_BUS_HITACHI ? "hitachi_1503s" :
                                        cdrom[c].bus_type == CDROM_BUS_MKE ? "cr563" : "86cd");
         /* TODO: Configuration migration, remove when no longer needed. */
@@ -2058,7 +2377,14 @@ load_floppy_and_cdrom_drives(void)
         /* Default values, needed for proper operation of the Settings dialog. */
         cdrom[c].mke_channel = cdrom[c].ide_channel = cdrom[c].scsi_device_id = c & 3;
 
-        if (cdrom[c].bus_type == CDROM_BUS_PHILIPS) {
+        if (cdrom[c].bus_type == CDROM_BUS_SONY) {
+            if (cdrom_drive_types[cdrom_get_type(c)].bus_type != CDROM_BUS_SONY)
+                cdrom_set_type(c, cdrom_get_from_internal_name("sony_cdu31a"));
+            cdrom[c].speed = cdrom_get_speed(cdrom_get_type(c));
+        } else if (cdrom[c].bus_type == CDROM_BUS_CM100) {
+            cdrom_set_type(c, cdrom_get_from_internal_name("philips_cm100"));
+            cdrom[c].speed = 1;
+        } else if (cdrom[c].bus_type == CDROM_BUS_PHILIPS) {
             if (strcmp(cdrom_get_internal_name(cdrom[c].type), "philips_cm205ms"))
                 cdrom_set_type(c, cdrom_get_from_internal_name("philips_cm205"));
             cdrom[c].speed = 1;
@@ -2094,6 +2420,13 @@ load_floppy_and_cdrom_drives(void)
 
             if (cdrom[c].res >= PARALLEL_MAX)
                 cdrom[c].res = PARALLEL_MAX - 1;
+
+            /* The bridge: the BackPack unless the configuration names one. */
+            sprintf(temp, "cdrom_%02i_lpt_bridge", c + 1);
+            p = ini_section_get_string(cat, temp, NULL);
+            cdrom[c].lpt_bridge = (p == NULL) ? HDD_LPT_BPCK : hdd_lpt_bridge_get_from_internal_name(p);
+            if (!cdrom_lpt_bridge_valid(cdrom[c].lpt_bridge))
+                cdrom[c].lpt_bridge = HDD_LPT_BPCK;
         } else if (cdrom[c].bus_type == CDROM_BUS_SCSI) {
             sprintf(temp, "cdrom_%02i_scsi_location", c + 1);
             sprintf(tmp2, "%01u:%02u", SCSI_BUS_MAX, c & 3);
@@ -2213,11 +2546,12 @@ load_other_removable_devices(void)
         sprintf(temp, "zip_%02i_parameters", c + 1);
         p = ini_section_get_string(cat, temp, NULL);
         if (p != NULL) {
-            sscanf(p, "%01u, %s", &rdisk_drives[c].type, s);
+            sscanf(p, "%u, %s", &rdisk_drives[c].type, s);
             legacy_zip_drives++;
         } else
             sscanf("0, none", "%01u, %s", &rdisk_drives[c].type, s);
         rdisk_drives[c].type++;
+        rdisk_drives[c].type = rdisk_type_from_config(rdisk_drives[c].type);
         rdisk_drives[c].bus_type = hdd_string_to_bus(s, 1);
 
         /* Default values, needed for proper operation of the Settings dialog. */
@@ -2319,16 +2653,17 @@ load_other_removable_devices(void)
         sprintf(temp, "rdisk_%02i_parameters", c + 1);
         p = ini_section_get_string(cat, temp, NULL);
         if (p != NULL) {
-            sscanf(p, "%01u, %s", &rdisk_drives[c].type, s);
+            sscanf(p, "%u, %s", &rdisk_drives[c].type, s);
             legacy_zip_drives++;
         } else
             sscanf("0, none", "%01u, %s", &rdisk_drives[c].type, s);
+        rdisk_drives[c].type = rdisk_type_from_config(rdisk_drives[c].type);
         rdisk_drives[c].bus_type = hdd_string_to_bus(s, 1);
 
         /* Default values, needed for proper operation of the Settings dialog. */
         rdisk_drives[c].ide_channel = rdisk_drives[c].scsi_device_id = c + 2;
 
-        if (rdisk_drives[c].bus_type == RDISK_BUS_ATAPI) {
+        if ((rdisk_drives[c].bus_type == RDISK_BUS_ATAPI) || (rdisk_drives[c].bus_type == RDISK_BUS_IDE)) {
             sprintf(temp, "rdisk_%02i_ide_channel", c + 1);
             sprintf(tmp2, "%u:%u", (c + 2) >> 1, (c + 2) & 1);
             p = ini_section_get_string(cat, temp, tmp2);
@@ -2346,6 +2681,15 @@ load_other_removable_devices(void)
 
             if (rdisk_drives[c].res >= PARALLEL_MAX)
                 rdisk_drives[c].res = PARALLEL_MAX - 1;
+
+            /* The bridge: the EPAT unless the configuration names one; the
+               ZIP drives have their own chip. */
+            sprintf(temp, "rdisk_%02i_lpt_bridge", c + 1);
+            p = ini_section_get_string(cat, temp, NULL);
+            rdisk_drives[c].lpt_bridge = (p == NULL) ? HDD_LPT_EPAT : hdd_lpt_bridge_get_from_internal_name(p);
+            if ((rdisk_drives[c].lpt_bridge >= HDD_LPT_BRIDGES) || (rdisk_drives[c].type == RDISK_TYPE_ZIP_100) ||
+                (rdisk_drives[c].type == RDISK_TYPE_ZIP_100_PLUS) || (rdisk_drives[c].type == RDISK_TYPE_ZIP_250))
+                rdisk_drives[c].lpt_bridge = HDD_LPT_EPAT;
         } else if (rdisk_drives[c].bus_type == RDISK_BUS_SCSI) {
             sprintf(temp, "rdisk_%02i_scsi_location", c + 1);
             sprintf(tmp2, "%01u:%02u", SCSI_BUS_MAX, c + 2);
@@ -2365,7 +2709,7 @@ load_other_removable_devices(void)
             }
         }
 
-        if (rdisk_drives[c].bus_type != RDISK_BUS_ATAPI) {
+        if ((rdisk_drives[c].bus_type != RDISK_BUS_ATAPI) && (rdisk_drives[c].bus_type != RDISK_BUS_IDE)) {
             sprintf(temp, "rdisk_%02i_ide_channel", c + 1);
             ini_section_delete_var(cat, temp);
         }
@@ -2399,7 +2743,9 @@ load_other_removable_devices(void)
         }
 
         for (int i = 0; i < MAX_PREV_IMAGES; i++) {
-            rdisk_drives[c].image_history[i] = (char *) calloc((MAX_IMAGE_PATH_LEN + 1) << 1, sizeof(char));
+            /* The legacy zip_ loop above has already allocated these. */
+            if (rdisk_drives[c].image_history[i] == NULL)
+                rdisk_drives[c].image_history[i] = (char *) calloc((MAX_IMAGE_PATH_LEN + 1) << 1, sizeof(char));
             sprintf(temp, "rdisk_%02i_image_history_%02i", c + 1, i + 1);
             p = ini_section_get_string(cat, temp, NULL);
             if (p) {
@@ -2670,6 +3016,70 @@ go_to_mo:
             }
         }
     }
+    /* MD DATA drives. */
+    memset(temp, 0x00, sizeof(temp));
+    for (c = 0; c < MD_NUM; c++) {
+        sprintf(temp, "md_%02i_parameters", c + 1);
+        p = ini_section_get_string(cat, temp, NULL);
+        if (p != NULL)
+            sscanf(p, "%u, %s", &md_drives[c].type, s);
+        else
+            sscanf("01, none", "%u, %s", &md_drives[c].type, s);
+        md_drives[c].bus_type = (hdd_string_to_bus(s, 1) == HDD_BUS_SCSI) ? MD_BUS_SCSI : MD_BUS_DISABLED;
+
+        if (md_drives[c].type >= KNOWN_MD_DRIVE_TYPES)
+            md_drives[c].type = MD_TYPE_SONY_MDH10;
+
+        /* Default values, needed for proper operation of the Settings dialog. */
+        md_drives[c].scsi_device_id = c + 2;
+
+        sprintf(temp, "md_%02i_scsi_location", c + 1);
+        if (md_drives[c].bus_type == MD_BUS_SCSI) {
+            sprintf(tmp2, "%01u:%02u", 0, c + 2);
+            p = ini_section_get_string(cat, temp, tmp2);
+            sscanf(p, "%01u:%02u", &board, &dev);
+            board %= SCSI_BUS_MAX;
+            dev &= 15;
+            md_drives[c].scsi_device_id = (board << 4) + dev;
+        } else
+            ini_section_delete_var(cat, temp);
+
+        sprintf(temp, "md_%02i_image_path", c + 1);
+        p = ini_section_get_string(cat, temp, "");
+
+        if (!strcmp(p, usr_path))
+            p[0] = 0x00;
+
+        if (p[0] != 0x00) {
+            if (load_image_file(md_drives[c].image_path, p, &(md_drives[c].read_only)))
+                fatal("Configuration: Length of md_%02i_image_path is more than 511\n", c + 1);
+        }
+
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            md_drives[c].image_history[i] = (char *) calloc((MAX_IMAGE_PATH_LEN + 1) << 1, sizeof(char));
+            sprintf(temp, "md_%02i_image_history_%02i", c + 1, i + 1);
+            p = ini_section_get_string(cat, temp, NULL);
+            if (p) {
+                if (load_image_file(md_drives[c].image_history[i], p, NULL))
+                    fatal("Configuration: Length of md_%02i_image_history_%02i is more than %i\n",
+                          c + 1, i + 1, MAX_IMAGE_PATH_LEN - 1);
+            }
+        }
+
+        /* If the MD drive is disabled, delete all its variables. */
+        if (md_drives[c].bus_type == MD_BUS_DISABLED) {
+            sprintf(temp, "md_%02i_parameters", c + 1);
+            ini_section_delete_var(cat, temp);
+
+            sprintf(temp, "md_%02i_image_path", c + 1);
+            ini_section_delete_var(cat, temp);
+
+            for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+                sprintf(temp, "md_%02i_image_history_%02i", c + 1, i + 1);
+                ini_section_delete_var(cat, temp);
+            }
+        }
+    }
 }
 
 /* Load "Other Peripherals" section. */
@@ -2679,6 +3089,8 @@ load_other_peripherals(void)
     ini_section_t cat = ini_find_section(config, "Other peripherals");
     char         *p;
     char          temp[512];
+
+    capture_card_type = capture_card_get_from_internal_name(ini_section_get_string(cat, "capture_card", "none"));
 
     bugger_enabled         = !!ini_section_get_int(cat, "bugger_enabled", 0);
     postcard_enabled       = !!ini_section_get_int(cat, "postcard_enabled", 0);
@@ -2750,6 +3162,67 @@ load_other_peripherals(void)
 
     if (!strcmp(p, "none"))
         ini_section_delete_var(cat, temp);
+
+    /* The PC Card controller and the card in each socket. */
+    {
+        ini_section_t pc = ini_find_section(config, "PCMCIA");
+        pcmcia_enabled   = !!ini_section_get_int(pc, "controller", 0);
+        for (int s = 0; s < PCMCIA_SOCKETS; s++) {
+            char key[32];
+            sprintf(key, "socket_%c", 'a' + s);
+            pcmcia_card_type[s] = pcmcia_card_get_from_internal_name(ini_section_get_string(pc, key, "none"));
+            sprintf(key, "socket_%c_net_type", 'a' + s);
+            const char *t      = ini_section_get_string(pc, key, "slirp");
+            pcmcia_net_type[s] = !strcmp(t, "pcap") ? NET_TYPE_PCAP : (!strcmp(t, "none") ? NET_TYPE_NONE : NET_TYPE_SLIRP);
+            sprintf(key, "socket_%c_net_host", 'a' + s);
+            snprintf(pcmcia_net_host[s], sizeof(pcmcia_net_host[s]), "%s", ini_section_get_string(pc, key, ""));
+            sprintf(key, "socket_%c_cf_wp", 'a' + s);
+            const int wp = ini_section_get_int(pc, key, 0);
+            sprintf(key, "socket_%c_cf_image", 'a' + s);
+            const char *fn = ini_section_get_string(pc, key, "");
+            if (pcmcia_card_is_cf(pcmcia_card_type[s]) && (strlen(fn) < MAX_IMAGE_PATH_LEN))
+                pcmcia_cf_set_image(s, fn, wp);
+            sprintf(key, "socket_%c_net_link", 'a' + s);
+            net_cards_conf[NET_CARD_MAX + s].link_state = ini_section_get_int(pc, key,
+                                                                              (NET_LINK_10_HD | NET_LINK_10_FD |
+                                                                               NET_LINK_100_HD | NET_LINK_100_FD |
+                                                                               NET_LINK_1000_HD | NET_LINK_1000_FD));
+        }
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            char key[32];
+            sprintf(key, "cf_image_history_%02i", i + 1);
+            const char *fn = ini_section_get_string(pc, key, "");
+            if (strlen(fn) < MAX_IMAGE_PATH_LEN)
+                pcmcia_cf_history_set(i, fn);
+        }
+    }
+
+#ifdef USE_VFIO
+    /* VFIO passthrough devices: a space-separated device list, with
+       an optional custom ROM file for each device, which can be disabled. */
+    ini_section_t vfio_cat = ini_find_section(config, "VFIO");
+    char         *devices;
+    char         *token;
+    char         *strtok_save;
+    int           c = 0;
+
+    memset(vfio_device_conf, 0, sizeof(vfio_device_conf));
+    devices = strdup(ini_section_get_string(vfio_cat, "devices", ""));
+    for (token = strtok_r(devices, " ", &strtok_save); token && (c < VFIO_DEVICE_MAX);
+         token = strtok_r(NULL, " ", &strtok_save)) {
+        strncpy(vfio_device_conf[c].location, token, sizeof(vfio_device_conf[c].location) - 1);
+
+        snprintf(temp, sizeof(temp), "%s_rom_fn", token);
+        strncpy(vfio_device_conf[c].rom_fn, ini_section_get_string(vfio_cat, temp, ""),
+                sizeof(vfio_device_conf[c].rom_fn) - 1);
+
+        snprintf(temp, sizeof(temp), "%s_rom_enable", token);
+        vfio_device_conf[c].rom_enable = !!ini_section_get_int(vfio_cat, temp, !!vfio_device_conf[c].rom_fn[0]);
+
+        c++;
+    }
+    free(devices);
+#endif
 }
 
 #ifndef USE_SDL_UI
@@ -2864,7 +3337,8 @@ load_keybinds(void)
                 However, to improve the user experience, we should validate keys
                 and erase any bad combos from config on mainwindow load.
               */
-             strcpy(acc_keys[x].seq, p);
+             strncpy(acc_keys[x].seq, p, sizeof(acc_keys[x].seq) - 1);
+             acc_keys[x].seq[sizeof(acc_keys[x].seq) - 1] = '\0';
         }
 
         ini_section_delete_var(cat, acc_keys[x].name);
@@ -2878,6 +3352,8 @@ config_load_global(void)
 {
     config_log("Loading global config file '%s'...\n", global_cfg_path);
 
+    /* The file may be reloaded, as another instance may have changed it. */
+    ini_close(global);
     global = ini_read(global_cfg_path);
 
     if (global == NULL) {
@@ -2889,6 +3365,33 @@ config_load_global(void)
     load_global();
 }
 
+static void
+migrate_global_ffmpeg_path(const char *legacy_path)
+{
+    if (!legacy_path[0] || ini_has_entry(ini_find_section(global, "Emulator"), "video_input_ffmpeg"))
+        return;
+
+    /* Another instance may already have configured the path. Update just
+       this entry in a fresh copy of the global settings. */
+    ini_t         file = ini_read(global_cfg_path);
+    ini_section_t emulator = ini_find_section(file, "Emulator");
+    const char   *path = ini_section_get_string(emulator, "video_input_ffmpeg", NULL);
+
+    if (!path) {
+        if (!file)
+            file = ini_new();
+        emulator = ini_find_or_create_section(file, "Emulator");
+        ini_section_set_string(emulator, "video_input_ffmpeg", legacy_path);
+        ini_write(file, global_cfg_path);
+        path = legacy_path;
+    }
+
+    ini_section_t global_emulator = ini_find_or_create_section(global, "Emulator");
+    ini_section_set_string(global_emulator, "video_input_ffmpeg", path);
+    load_ffmpeg_path(global_emulator);
+    ini_close(file);
+}
+
 /* Load the specified or a default configuration file. */
 /* Returns 0 when the user chose not to load the configuration. */
 int
@@ -2896,6 +3399,7 @@ config_load(void)
 {
     int           i;
     ini_section_t c;
+    char          legacy_ffmpeg[sizeof(video_input_ffmpeg)] = "";
 
     config_unsupported_count   = 0;
     config_unsupported_machine = 0;
@@ -2908,6 +3412,7 @@ config_load(void)
     memset(cdrom_ioctl, 0, sizeof(cdrom_ioctl_t) * CDROM_NUM);
 #endif
     memset(rdisk_drives, 0, sizeof(rdisk_drive_t));
+    pcmcia_cf_config_init();
 
     for (int i = 0; i < 768; i++)
         scancode_config_map[i] = i;
@@ -2920,6 +3425,7 @@ config_load(void)
         cpu_f = (cpu_family_t *) &cpu_families[0];
         cpu   = 0;
 
+        capture_card_type    = CAPTURE_CARD_NONE;
         kbd_req_capture      = 0;
         hide_status_bar      = 0;
         hide_tool_bar        = 0;
@@ -2927,8 +3433,12 @@ config_load(void)
         machine              = machine_get_machine_from_internal_name("ibmpc");
         dpi_scale            = 1;
         force_constant_mouse = 0;
+        pause_on_sleep        = 1;
 
         cpu_override_interpreter = 0;
+        cpu_legacy_808x          = 0;
+        cpu_debug_regs_486       = 0;
+        weitek_fpu               = 0;
 
         fpu_type               = fpu_get_type(cpu_f, cpu, "none");
         gfxcard[0]             = video_get_video_from_internal_name("cga");
@@ -2956,12 +3466,12 @@ config_load(void)
 
         for (i = 0; i < FDD_NUM; i++) {
             if (i < 2)
-                fdd_set_type(i, 2);
+                fdd_set_type(&drives[i], 2);
             else
-                fdd_set_type(i, 0);
+                fdd_set_type(&drives[i], 0);
 
-            fdd_set_turbo(i, 0);
-            fdd_set_check_bpb(i, 1);
+            fdd_set_turbo(&drives[i], 0);
+            fdd_set_check_bpb(&drives[i], 1);
         }
 
         /* Unmute the CD audio on the first CD-ROM drive. */
@@ -2984,15 +3494,18 @@ config_load(void)
         cassette_pcm          = 0;
         cassette_ui_writeprot = 0;
 
+        ide_turbo = 0;
+
         cpu_dyn_accurate_fpu_env = 0;
+        cpu_dyn_block_link       = 1;
 
         gdbstub_port          = 12345;
 
         config_log("VM config file not present or invalid!\n");
     } else {
         load_general();                 /* General */
-        for (i = 0; i < MONITORS_NUM; i++)
-            load_monitor(i);            /* Monitors */
+        load_monitor(NULL, &monitor_primary_settings);
+        ini_visit_sections(config, load_monitor_section);
         load_scan_code_mappings();      /* Scan code mappings */
         load_machine();                 /* Machine */
         load_video();                   /* Video */
@@ -3000,11 +3513,18 @@ config_load(void)
         load_sound();                   /* Sound */
         load_network();                 /* Network */
         load_ports();                   /* Ports (COM & LPT) */
+        load_usb_flash_drives();        /* USB flash drives */
         load_storage_controllers();     /* Storage controllers */
         load_hard_disks();              /* Hard disks */
         load_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
         load_other_removable_devices(); /* Other removable devices */
         load_other_peripherals();       /* Other peripherals */
+        const device_t *capture_device = NULL;
+        if ((capture_card_type != CAPTURE_CARD_NONE) && device_is_valid(capture_card_get_device(capture_card_type), machine))
+            capture_device = capture_card_get_device(capture_card_type);
+        video_input_load_ini(config, machine, gfxcard, capture_device,
+                             legacy_ffmpeg, sizeof(legacy_ffmpeg));
+        tv_station_load_ini(config);
 #ifndef USE_SDL_UI
         load_gl3_shaders();             /* GL3 Shaders */
         load_vk_shaders();              /* VK Shaders */
@@ -3028,6 +3548,9 @@ config_load(void)
         c = ini_find_section(config, "3dfx Voodoo Banshee");
         if (c != NULL)
             ini_rename_section(c, "3Dfx Voodoo Banshee");
+        c = ini_find_section(config, "NEC PC-9821 dual GDC + GRCG/EGC");
+        if ((c != NULL) && (ini_find_section(config, "NEC PC-9821 dual GDC + GRCG/EGC/PEGC") == NULL))
+            ini_rename_section(c, "NEC PC-9821 dual GDC + GRCG/EGC/PEGC");
 
         config_log("VM config loaded.\n\n");
     }
@@ -3042,13 +3565,29 @@ config_load(void)
 
     video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;
 
-    return config_ask_unsupported();
+    if (!config_ask_unsupported())
+        return 0;
+
+    migrate_global_ffmpeg_path(legacy_ffmpeg);
+
+    /* Move the key bindings taken from this configuration to the global one,
+       one at a time, as another instance may have changed it since it was
+       loaded. Without bindings in the global configuration, all were at their
+       defaults, so the ones that are not came from here. */
+    if (!kb_loaded) {
+        for (int x = 0; x < NUM_ACCELS; x++) {
+            if (strcmp(acc_keys[x].seq, def_acc_keys[x].seq) != 0)
+                config_save_global_setting("Keybinds", acc_keys[x].name);
+        }
+    }
+
+    return 1;
 }
 
 static void
-save_global_emulator(void)
+save_global_general(void)
 {
-    ini_section_t cat = ini_find_or_create_section(global, "Emulator");
+    ini_section_t cat = ini_find_or_create_section(global, "General");
     char          buffer[512] = { 0 };
 
     if (lang_id == plat_language_code(DEFAULT_LANGUAGE))
@@ -3062,6 +3601,23 @@ save_global_emulator(void)
         ini_section_set_int(cat, "color_scheme", color_scheme);
     else
         ini_section_delete_var(cat, "color_scheme");
+
+    if (ui_style[0] != '\0')
+        ini_section_set_string(cat, "ui_style", ui_style);
+    else
+        ini_section_delete_var(cat, "ui_style");
+
+    ini_delete_section_if_empty(global, cat);
+}
+
+static void
+save_global_emulator(void)
+{
+    ini_section_t cat = ini_find_or_create_section(global, "Emulator");
+
+    /* These were moved to the "General" section. */
+    ini_section_delete_var(cat, "language");
+    ini_section_delete_var(cat, "color_scheme");
 
     if (open_dir_usr_path)
         ini_section_set_int(cat, "open_dir_usr_path", open_dir_usr_path);
@@ -3099,6 +3655,9 @@ save_global_emulator(void)
     else
         ini_section_delete_var(cat, "chd_precache_level");
 
+    if (video_input_ffmpeg[0] || ini_has_entry(cat, "video_input_ffmpeg"))
+        ini_section_set_string(cat, "video_input_ffmpeg", video_input_ffmpeg[0] ? video_input_ffmpeg : "\"\"");
+
     if (vmm_disabled != 0)
         ini_section_set_int(cat, "vmm_disabled", vmm_disabled);
     else
@@ -3116,6 +3675,25 @@ save_global_emulator(void)
     }
 
     ini_delete_section_if_empty(global, cat);
+}
+
+static void
+save_global_sound(void)
+{
+    ini_section_t cat = ini_find_or_create_section(global, "Sound");
+
+    /* From when there was a choice of sound backends. */
+    ini_section_delete_var(cat, "sound_backend");
+
+    if (sound_output_device[0] == '\0')
+        ini_section_delete_var(cat, "sound_output_device");
+    else
+        ini_section_set_string(cat, "sound_output_device", sound_output_device);
+
+    if (sound_resampler[0] == '\0')
+        ini_section_delete_var(cat, "sound_resampler");
+    else
+        ini_section_set_string(cat, "sound_resampler", sound_resampler);
 }
 
 static void
@@ -3156,14 +3734,51 @@ save_global_keybinds(void)
     ini_delete_section_if_empty(global, cat);
 }
 
+static void
+save_global_manager(void)
+{
+    ini_section_t cat = ini_find_or_create_section(global, "Manager");
+
+    if (vmm_discord_presence)
+        ini_section_set_int(cat, "discord_presence", vmm_discord_presence);
+    else
+        ini_section_delete_var(cat, "discord_presence");
+
+    if (vmm_update_check != 1)
+        ini_section_set_int(cat, "update_check", vmm_update_check);
+    else
+        ini_section_delete_var(cat, "update_check");
+
+    if (vmm_regex_search)
+        ini_section_set_int(cat, "regex_search", vmm_regex_search);
+    else
+        ini_section_delete_var(cat, "regex_search");
+
+    if (vmm_window_remember)
+        ini_section_set_int(cat, "window_remember", vmm_window_remember);
+    else
+        ini_section_delete_var(cat, "window_remember");
+
+    if (vmm_delete_to_trash)
+        ini_section_set_int(cat, "delete_to_trash", vmm_delete_to_trash);
+    else
+        ini_section_delete_var(cat, "delete_to_trash");
+
+    ini_delete_section_if_empty(global, cat);
+}
+
 /* Save global configuration */
 static void
 save_global(void)
 {
+    save_global_general();
     save_global_emulator();
     save_global_input();
+    save_global_sound();
 
     save_global_keybinds();
+
+    save_global_manager();
 }
 
 /* Save scan code mappings. */
@@ -3194,9 +3809,7 @@ save_general(void)
 
     const char *va_name;
 
-    ini_section_set_int(cat, "force_10ms", force_10ms);
-    if (force_10ms == 0)
-        ini_section_delete_var(cat, "force_10ms");
+    ini_section_delete_var(cat, "force_10ms");
 
     ini_section_set_int(cat, "sound_muted", sound_muted);
     if (sound_muted == 0)
@@ -3252,6 +3865,11 @@ save_general(void)
     else
         ini_section_set_int(cat, "vid_cga_contrast", vid_cga_contrast);
 
+    if (disable_doubling == 0)
+        ini_section_delete_var(cat, "disable_doubling");
+    else
+        ini_section_set_int(cat, "disable_doubling", disable_doubling);
+
     if (video_grayscale == 0)
         ini_section_delete_var(cat, "video_grayscale");
     else
@@ -3271,6 +3889,11 @@ save_general(void)
         ini_section_delete_var(cat, "update_icons");
     else
         ini_section_set_int(cat, "update_icons", update_icons);
+
+    if (usb_activity == 1)
+        ini_section_delete_var(cat, "usb_activity");
+    else
+        ini_section_set_int(cat, "usb_activity", usb_activity);
 
     if (window_remember)
         ini_section_set_int(cat, "window_remember", window_remember);
@@ -3308,11 +3931,6 @@ save_general(void)
     else
         ini_section_delete_var(cat, "hide_tool_bar");
 
-    if (enable_discord)
-        ini_section_set_int(cat, "enable_discord", enable_discord);
-    else
-        ini_section_delete_var(cat, "enable_discord");
-
     if (video_vk_device != 0)
         ini_section_set_int(cat, "video_vk_device", video_vk_device);
     else
@@ -3344,6 +3962,11 @@ save_general(void)
     else
         ini_section_delete_var(cat, "force_constant_mouse");
 
+    if (pause_on_sleep)
+        ini_section_delete_var(cat, "pause_on_sleep");
+    else
+        ini_section_set_int(cat, "pause_on_sleep", pause_on_sleep);
+
     if (fdd_sounds_enabled == 1)
         ini_section_delete_var(cat, "fdd_sounds_enabled");
     else
@@ -3358,15 +3981,7 @@ save_general(void)
     else
         ini_section_delete_var(cat, "emu_build_num");
 
-#ifdef USE_DYNAREC
-#   ifdef USE_NEW_DYNAREC
-    ini_section_set_string(cat, "emu_build_dynarec_type", "new");
-#   else
-    ini_section_set_string(cat, "emu_build_dynarec_type", "old");
-#   endif
-#else
     ini_section_delete_var(cat, "emu_build_dynarec_type");
-#endif
 
     if (strnlen(uuid, sizeof(uuid) - 1) > 0)
         ini_section_set_string(cat, "uuid", uuid);
@@ -3383,12 +3998,11 @@ save_general(void)
 
 /* Save monitor section. */
 static void
-save_monitor(int monitor_index)
+save_monitor(int monitor_index, const monitor_settings_t *ms)
 {
     ini_section_t       cat;
     char                name[sizeof("Monitor #") + 12] = { [0] = 0 };
     char                temp[512];
-    monitor_settings_t *ms        = &monitor_settings[monitor_index];
 
     snprintf(name, sizeof(name), "Monitor #%i", monitor_index + 1);
     cat = ini_find_or_create_section(config, name);
@@ -3406,6 +4020,7 @@ save_monitor(int monitor_index)
         ini_section_delete_var(cat, "window_coordinates");
         ini_section_delete_var(cat, "window_maximized");
     }
+
 
     ini_delete_section_if_empty(config, cat);
 }
@@ -3431,6 +4046,23 @@ save_machine(void)
         ini_section_set_int(cat, "cpu_override_interpreter", cpu_override_interpreter);
     else
         ini_section_delete_var(cat, "cpu_override_interpreter");
+
+    if (cpu_legacy_808x)
+        ini_section_set_int(cat, "cpu_legacy_808x", cpu_legacy_808x);
+    else
+        ini_section_delete_var(cat, "cpu_legacy_808x");
+    if (cpu_debug_regs_486)
+        ini_section_set_int(cat, "cpu_debug_regs_486", cpu_debug_regs_486);
+    else
+        ini_section_delete_var(cat, "cpu_debug_regs_486");
+
+    if (weitek_fpu)
+        ini_section_set_int(cat, "weitek_fpu", weitek_fpu);
+    else
+        ini_section_delete_var(cat, "weitek_fpu");
+
+    ini_section_delete_var(cat, "weitek_3167");
+    ini_section_delete_var(cat, "weitek_4167");
 
     /* Downgrade compatibility with the previous CPU model system. */
     ini_section_delete_var(cat, "cpu_manufacturer");
@@ -3465,6 +4097,23 @@ save_machine(void)
     else
         ini_section_set_string(cat, "time_sync", "disabled");
 
+    /* At most one of the two year settings is written. Fixed year wins. */
+    if (time_fixed_year != 0) {
+        ini_section_set_int(cat, "time_fixed_year", time_fixed_year);
+        ini_section_delete_var(cat, "time_offset_years");
+    } else if (time_offset_years != 0) {
+        ini_section_set_int(cat, "time_offset_years", time_offset_years);
+        ini_section_delete_var(cat, "time_fixed_year");
+    } else {
+        ini_section_delete_var(cat, "time_offset_years");
+        ini_section_delete_var(cat, "time_fixed_year");
+    }
+
+    if (time_keep_date)
+        ini_section_set_int(cat, "time_keep_date", 1);
+    else
+        ini_section_delete_var(cat, "time_keep_date");
+
     if (pit_mode == -1)
         ini_section_delete_var(cat, "pit_mode");
     else
@@ -3474,6 +4123,8 @@ save_machine(void)
         ini_section_delete_var(cat, "cpu_dyn_accurate_fpu_env");
     else
         ini_section_set_int(cat, "cpu_dyn_accurate_fpu_env", cpu_dyn_accurate_fpu_env);
+
+    ini_section_delete_var(cat, "cpu_dyn_block_link");
 
     ini_delete_section_if_empty(config, cat);
 }
@@ -3522,6 +4173,11 @@ save_video(void)
     else
         ini_section_delete_var(cat, "vid_cga_comp_saturation");
 
+    if (powervr_enabled == 0)
+        ini_section_delete_var(cat, "powervr");
+    else
+        ini_section_set_int(cat, "powervr", powervr_enabled);
+
     if (voodoo_enabled == 0)
         ini_section_delete_var(cat, "voodoo");
     else
@@ -3542,12 +4198,18 @@ save_video(void)
     else
         ini_section_set_int(cat, "da2", da2_standalone_enabled);
 
-    // TODO
-    for (uint8_t i = 1; i < GFXCARD_MAX; i ++) {
-        if (gfxcard[i] == 0)
-            ini_section_delete_var(cat, "gfxcard_2");
+    if (pc98_wab_enabled == 0)
+        ini_section_delete_var(cat, "pc98_wab");
+    else
+        ini_section_set_int(cat, "pc98_wab", pc98_wab_enabled);
+
+    for (int i = 1; i < GFXCARD_MAX; i++) {
+        char key[32];
+        snprintf(key, sizeof(key), "gfxcard_%d", i + 1);
+        if (gfxcard[i] == VID_NONE)
+            ini_section_delete_var(cat, key);
         else
-            ini_section_set_string(cat, "gfxcard_2", video_get_internal_name(gfxcard[i]));
+            ini_section_set_string(cat, key, video_get_internal_name(gfxcard[i]));
     }
 
     if (show_second_monitors == 1)
@@ -3561,6 +4223,8 @@ save_video(void)
         ini_section_set_int(cat, "video_fullscreen_scale_maximized", video_fullscreen_scale_maximized);
 
     ini_delete_section_if_empty(config, cat);
+    video_input_save_ini(config);
+    tv_station_save_ini(config);
 }
 
 /* Save "Input Devices" section. */
@@ -3572,6 +4236,11 @@ save_input_devices(void)
     char          tmp2[32];
 
     ini_section_set_string(cat, "keyboard_type", keyboard_get_internal_name(keyboard_type));
+
+    if (keyboard_repeat_mode == KEYBOARD_REPEAT_HOST)
+        ini_section_set_string(cat, "keyboard_repeat", "host");
+    else
+        ini_section_delete_var(cat, "keyboard_repeat");
 
     ini_section_set_string(cat, "mouse_type", mouse_get_internal_name(mouse_type));
 
@@ -3711,20 +4380,21 @@ save_sound(void)
             ini_section_delete_var(cat, legacy_cards[i][0]);
     }
 
-    if (sound_is_float == 1)
-        ini_section_delete_var(cat, "sound_type");
-    else
-        ini_section_set_string(cat, "sound_type", (sound_is_float == 1) ? "float" : "int16");
+    ini_section_delete_var(cat, "sound_type");
 
     if (fm_driver == FM_DRV_NUKED)
         ini_section_delete_var(cat, "fm_driver");
     else
         ini_section_set_string(cat, "fm_driver", "ymfm");
 
-    if (sound_output_device[0] == '\0')
-        ini_section_delete_var(cat, "sound_output_device");
+    if (cms_legacy)
+        ini_section_set_string(cat, "cms_driver", "legacy");
     else
-        ini_section_set_string(cat, "sound_output_device", sound_output_device);
+        ini_section_delete_var(cat, "cms_driver");
+
+    /* These were moved to the global configuration. */
+    ini_section_delete_var(cat, "sound_backend");
+    ini_section_delete_var(cat, "sound_output_device");
 
     if (sound_input_dev_name[0] == '\0')
         ini_section_delete_var(cat, "sound_input_dev_name");
@@ -3736,10 +4406,7 @@ save_sound(void)
     else
         ini_section_delete_var(cat, "sound_input_enabled");
 
-    if (sound_sample_rate == FREQ_48000)
-        ini_section_delete_var(cat, "sound_sample_rate");
-    else
-        ini_section_set_int(cat, "sound_sample_rate", sound_sample_rate);
+    ini_section_delete_var(cat, "sound_sample_rate");
 
     if (sb_input_rate == FREQ_44100)
         ini_section_delete_var(cat, "sound_input_rate");
@@ -3747,6 +4414,8 @@ save_sound(void)
         ini_section_set_int(cat, "sound_input_rate", sb_input_rate);
 
     ini_delete_section_if_empty(config, cat);
+
+    fm_radio_save_ini(config);
 }
 
 /* Save "Network" section. */
@@ -3822,6 +4491,24 @@ save_network(void)
             ini_section_delete_var(cat, temp);
         }
 
+        sprintf(temp, "net_%02i_slirp_8023_rx", c + 1);
+        if (nc->net_type == NET_TYPE_SLIRP && nc->slirp_8023_rx)
+            ini_section_set_int(cat, temp, 1);
+        else
+            ini_section_delete_var(cat, temp);
+
+        snprintf(temp, sizeof(temp), "net_%02i_tftp_path", c + 1);
+        if (nc->net_type == NET_TYPE_SLIRP && nc->slirp_tftp_path[0] != '\0')
+            ini_section_set_string(cat, temp, nc->slirp_tftp_path);
+        else
+            ini_section_delete_var(cat, temp);
+
+        snprintf(temp, sizeof(temp), "net_%02i_bootfile", c + 1);
+        if (nc->net_type == NET_TYPE_SLIRP && nc->slirp_tftp_path[0] != '\0' && nc->slirp_bootfile[0] != '\0')
+            ini_section_set_string(cat, temp, nc->slirp_bootfile);
+        else
+            ini_section_delete_var(cat, temp);
+
         sprintf(temp, "net_%02i_secret", c + 1);
         if (nc->secret[0] == '\0')
             ini_section_delete_var(cat, temp);
@@ -3864,7 +4551,7 @@ save_ports(void)
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        if (((c < 2) && com_ports[c].enabled) || ((c >= 2) && !com_ports[c].enabled))
+        if (com_ports[c].enabled == serial_default_enabled(c))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_int(cat, temp, com_ports[c].enabled);
@@ -3889,6 +4576,39 @@ save_ports(void)
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp, char_get_device(lpt_ports[c].device)->internal_name);
+    }
+
+    if (usb_card_type == 0)
+        ini_section_delete_var(cat, "usb_card");
+    else
+        ini_section_set_string(cat, "usb_card", usb_card_get_internal_name(usb_card_type));
+
+    if (usb_hub_type == 0)
+        ini_section_delete_var(cat, "usb_hub");
+    else
+        ini_section_set_string(cat, "usb_hub", usb_hub_get_internal_name(usb_hub_type));
+
+    if (usb_msd_type == 0)
+        ini_section_delete_var(cat, "usb_msd");
+    else
+        ini_section_set_string(cat, "usb_msd", usb_msd_get_internal_name(usb_msd_type));
+
+    /* Written only for a device the user unplugged, or moved to a port. */
+    for (int i = 0; i < USB_SLOTS; i++) {
+        char port[USB_PORT_LABEL];
+
+        sprintf(temp, "%s_connected", usb_slot_internal_name(i));
+        if (usb_slot_wanted(i))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_int(cat, temp, 0);
+
+        sprintf(temp, "%s_port", usb_slot_internal_name(i));
+        usb_slot_port(i, port);
+        if (port[0] == '\0')
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_string(cat, temp, port);
     }
 
 #if 0
@@ -3988,6 +4708,45 @@ save_image_file(char *cat, char *var, char *src)
         free(above);
 }
 
+/* Save "USB flash drives" section. */
+static void
+save_usb_flash_drives(void)
+{
+    ini_section_t cat = ini_find_or_create_section(config, "USB flash drives");
+    char          temp[512];
+    char          label[USB_PORT_LABEL];
+    char          fn[MAX_IMAGE_PATH_LEN];
+    char          path[MAX_IMAGE_PATH_LEN + 8];
+    uint8_t       wp;
+
+    for (int c = 0; c < USB_PORTS_MAX; c++) {
+        /* A stick built from a folder or an archive isn't kept, as on the other drives. */
+        if (usb_flash_cfg_get(c, label, fn, &wp) && !fat_image_is_source(fn)) {
+            sprintf(temp, "usb_flash_%02i_port", c + 1);
+            ini_section_set_string(cat, temp, label);
+            sprintf(temp, "usb_flash_%02i_fn", c + 1);
+            snprintf(path, sizeof(path), "%s%s", wp ? "wp://" : "", fn);
+            save_image_file(cat, temp, path);
+        } else {
+            sprintf(temp, "usb_flash_%02i_port", c + 1);
+            ini_section_delete_var(cat, temp);
+            sprintf(temp, "usb_flash_%02i_fn", c + 1);
+            ini_section_delete_var(cat, temp);
+        }
+    }
+
+    for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+        sprintf(temp, "usb_flash_image_history_%02i", i + 1);
+        if (!usb_flash_history_get(i, path, sizeof(path)))
+            ini_section_delete_var(cat, temp);
+        else {
+            save_image_file(cat, temp, path);
+        }
+    }
+
+    ini_delete_section_if_empty(config, cat);
+}
+
 /* Save "Storage Controllers" section. */
 static void
 save_storage_controllers(void)
@@ -4002,7 +4761,8 @@ save_storage_controllers(void)
     for (c = 0; c < SCSI_CARD_MAX; c++) {
         sprintf(temp, "scsicard_%d", c + 1);
 
-        if (scsi_card_current[c] == 0)
+        if ((scsi_card_current[c] == SCSI_CARD_NONE) ||
+            ((c > 0) && (scsi_card_current[c] == SCSI_CARD_INTERNAL)))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp,
@@ -4055,6 +4815,11 @@ save_storage_controllers(void)
         ini_section_set_string(cat, "cdrom_interface",
                                cdrom_interface_get_internal_name(cdrom_interface_current));
 
+    if (ide_turbo == 0)
+        ini_section_delete_var(cat, "ide_turbo");
+    else
+        ini_section_set_int(cat, "ide_turbo", ide_turbo);
+
     /* The floppy tape is configured from the Tape drives tab now. */
     ini_section_delete_var(cat, "floppy_tape_enabled");
     ini_section_delete_var(cat, "floppy_tape_unit");
@@ -4105,7 +4870,7 @@ save_storage_controllers(void)
 
     ini_section_delete_var(cat, "cassette_writeprot");
 
-    for (c = 0; c < 2; c++) {
+    for (c = 0; c < CART_NUM; c++) {
         sprintf(temp, "cartridge_%02i_fn", c + 1);
 
         if (strlen(cart_fns[c]) == 0)
@@ -4145,6 +4910,11 @@ save_other_peripherals(void)
 {
     ini_section_t cat = ini_find_or_create_section(config, "Other peripherals");
     char          temp[512];
+
+    if (capture_card_type == CAPTURE_CARD_NONE)
+        ini_section_delete_var(cat, "capture_card");
+    else
+        ini_section_set_string(cat, "capture_card", capture_card_get_internal_name(capture_card_type));
 
     if (bugger_enabled == 0)
         ini_section_delete_var(cat, "bugger_enabled");
@@ -4207,7 +4977,90 @@ save_other_peripherals(void)
         ini_section_set_string(cat, "isartc_type",
                                isartc_get_internal_name(isartc_type));
 
+    {
+        ini_section_t pc = ini_find_or_create_section(config, "PCMCIA");
+        if (pcmcia_enabled)
+            ini_section_set_int(pc, "controller", 1);
+        else
+            ini_section_delete_var(pc, "controller");
+        for (int s = 0; s < PCMCIA_SOCKETS; s++) {
+            char           key[32], key_type[32], key_host[32], key_link[32];
+            const uint32_t link = net_cards_conf[NET_CARD_MAX + s].link_state;
+            sprintf(key, "socket_%c", 'a' + s);
+            sprintf(key_type, "socket_%c_net_type", 'a' + s);
+            sprintf(key_host, "socket_%c_net_host", 'a' + s);
+            sprintf(key_link, "socket_%c_net_link", 'a' + s);
+            if (pcmcia_card_type[s] > 0)
+                ini_section_set_string(pc, key, (char *) pcmcia_card_get_internal_name(pcmcia_card_type[s]));
+            else
+                ini_section_delete_var(pc, key);
+            if (pcmcia_card_is_network(pcmcia_card_type[s])) {
+                ini_section_set_string(pc, key_type, (pcmcia_net_type[s] == NET_TYPE_PCAP) ? "pcap" :
+                                                     ((pcmcia_net_type[s] == NET_TYPE_NONE) ? "none" : "slirp"));
+                if ((pcmcia_net_type[s] == NET_TYPE_PCAP) && pcmcia_net_host[s][0])
+                    ini_section_set_string(pc, key_host, pcmcia_net_host[s]);
+                else
+                    ini_section_delete_var(pc, key_host);
+                if (link == (NET_LINK_10_HD | NET_LINK_10_FD | NET_LINK_100_HD | NET_LINK_100_FD |
+                             NET_LINK_1000_HD | NET_LINK_1000_FD))
+                    ini_section_delete_var(pc, key_link);
+                else
+                    ini_section_set_int(pc, key_link, link);
+            } else {
+                ini_section_delete_var(pc, key_type);
+                ini_section_delete_var(pc, key_host);
+                ini_section_delete_var(pc, key_link);
+            }
+            char fn[MAX_IMAGE_PATH_LEN];
+            int  wp;
+            const int have_cf = pcmcia_card_is_cf(pcmcia_card_type[s]) &&
+                                pcmcia_cf_get_image(s, fn, sizeof(fn), &wp);
+            sprintf(key, "socket_%c_cf_image", 'a' + s);
+            if (have_cf)
+                ini_section_set_string(pc, key, fn);
+            else
+                ini_section_delete_var(pc, key);
+            sprintf(key, "socket_%c_cf_wp", 'a' + s);
+            if (have_cf && wp)
+                ini_section_set_int(pc, key, 1);
+            else
+                ini_section_delete_var(pc, key);
+        }
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            char key[32], fn[MAX_IMAGE_PATH_LEN];
+            sprintf(key, "cf_image_history_%02i", i + 1);
+            if (pcmcia_cf_history_get(i, fn, sizeof(fn)))
+                ini_section_set_string(pc, key, fn);
+            else
+                ini_section_delete_var(pc, key);
+        }
+        ini_delete_section_if_empty(config, pc);
+    }
+
     ini_delete_section_if_empty(config, cat);
+
+#ifdef USE_VFIO
+    ini_section_t vfio_cat = ini_find_or_create_section(config, "VFIO");
+    char          devices[VFIO_DEVICE_MAX * (sizeof(vfio_device_conf[0].location) + 1)];
+
+    /* The ROM files of devices no longer passed through are kept, for
+       when they are again. */
+    devices[0] = '\0';
+    for (uint8_t c = 0; (c < VFIO_DEVICE_MAX) && vfio_device_conf[c].location[0]; c++) {
+        if (devices[0])
+            strcat(devices, " ");
+        strcat(devices, vfio_device_conf[c].location);
+
+        config_save_vfio_rom(vfio_device_conf[c].location, vfio_device_conf[c].rom_fn, vfio_device_conf[c].rom_enable);
+    }
+
+    if (devices[0])
+        ini_section_set_string(vfio_cat, "devices", devices);
+    else
+        ini_section_delete_var(vfio_cat, "devices");
+
+    ini_delete_section_if_empty(config, vfio_cat);
+#endif
 }
 
 #ifndef USE_SDL_UI
@@ -4308,6 +5161,12 @@ save_hard_disks(void)
         else
             ini_section_delete_var(cat, temp);
 
+        sprintf(temp, "hdd_%02i_sasi_channel", c + 1);
+        if (hdd_is_valid(c) && (hdd[c].bus_type == HDD_BUS_SASI))
+            ini_section_set_int(cat, temp, hdd[c].sasi_channel);
+        else
+            ini_section_delete_var(cat, temp);
+
         sprintf(temp, "hdd_%02i_esdi_channel", c + 1);
         if (hdd_is_valid(c) && (hdd[c].bus_type == HDD_BUS_ESDI))
             ini_section_set_int(cat, temp, hdd[c].esdi_channel);
@@ -4322,6 +5181,18 @@ save_hard_disks(void)
             sprintf(tmp2, "%u:%u", hdd[c].ide_channel >> 1, hdd[c].ide_channel & 1);
             ini_section_set_string(cat, temp, tmp2);
         }
+
+        sprintf(temp, "hdd_%02i_lpt_port", c + 1);
+        if (!hdd_is_valid(c) || (hdd[c].bus_type != HDD_BUS_LPT))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_int(cat, temp, hdd[c].channel);
+
+        sprintf(temp, "hdd_%02i_lpt_bridge", c + 1);
+        if (!hdd_is_valid(c) || (hdd[c].bus_type != HDD_BUS_LPT))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_string(cat, temp, hdd_lpt_bridge_get_internal_name(hdd[c].lpt_bridge));
 
         sprintf(temp, "hdd_%02i_scsi_id", c + 1);
         ini_section_delete_var(cat, temp);
@@ -4364,25 +5235,28 @@ save_hard_disks(void)
         if (!hdd_is_valid(c) ||
             ((hdd[c].bus_type != HDD_BUS_MFM) && (hdd[c].bus_type != HDD_BUS_ESDI) &&
             (hdd[c].bus_type != HDD_BUS_IDE) && (hdd[c].bus_type != HDD_BUS_SCSI) &&
-            (hdd[c].bus_type != HDD_BUS_ATAPI)))
+            (hdd[c].bus_type != HDD_BUS_ATAPI) && (hdd[c].bus_type != HDD_BUS_LPT)))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp, hdd_preset_get_internal_name(hdd[c].speed_preset));
 
         sprintf(temp, "hdd_%02i_vendor", c + 1);
-        if ((hdd[c].bus_type == HDD_BUS_IDE || hdd[c].bus_type == HDD_BUS_ATAPI || hdd[c].bus_type == HDD_BUS_SCSI) &&
+        if ((hdd[c].bus_type == HDD_BUS_IDE || hdd[c].bus_type == HDD_BUS_ATAPI || hdd[c].bus_type == HDD_BUS_SCSI ||
+             hdd[c].bus_type == HDD_BUS_LPT) &&
             hdd_preset_is_generic(hdd[c].speed_preset) && hdd[c].custom_vendor[0])
             ini_section_set_string(cat, temp, hdd[c].custom_vendor);
         else
             ini_section_delete_var(cat, temp);
         sprintf(temp, "hdd_%02i_model", c + 1);
-        if ((hdd[c].bus_type == HDD_BUS_IDE || hdd[c].bus_type == HDD_BUS_ATAPI || hdd[c].bus_type == HDD_BUS_SCSI) &&
+        if ((hdd[c].bus_type == HDD_BUS_IDE || hdd[c].bus_type == HDD_BUS_ATAPI || hdd[c].bus_type == HDD_BUS_SCSI ||
+             hdd[c].bus_type == HDD_BUS_LPT) &&
             hdd_preset_is_generic(hdd[c].speed_preset) && hdd[c].custom_model[0])
             ini_section_set_string(cat, temp, hdd[c].custom_model);
         else
             ini_section_delete_var(cat, temp);
         sprintf(temp, "hdd_%02i_revision", c + 1);
-        if ((hdd[c].bus_type == HDD_BUS_IDE || hdd[c].bus_type == HDD_BUS_ATAPI || hdd[c].bus_type == HDD_BUS_SCSI) &&
+        if ((hdd[c].bus_type == HDD_BUS_IDE || hdd[c].bus_type == HDD_BUS_ATAPI || hdd[c].bus_type == HDD_BUS_SCSI ||
+             hdd[c].bus_type == HDD_BUS_LPT) &&
             hdd_preset_is_generic(hdd[c].speed_preset) && hdd[c].custom_version[0])
             ini_section_set_string(cat, temp, hdd[c].custom_version);
         else
@@ -4413,51 +5287,53 @@ save_floppy_and_cdrom_drives(void)
     int           c;
 
     for (c = 0; c < FDD_NUM; c++) {
+        fdd_drive_t *drv = &drives[c];
         sprintf(temp, "fdd_%02i_type", c + 1);
-        if (fdd_get_type(c) == ((c < 2) ? 2 : 0))
+        if (fdd_get_type(&drives[c]) == ((c < 2) ? 2 : 0))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp,
-                                   fdd_get_internal_name(fdd_get_type(c)));
+                                   fdd_get_internal_name(fdd_get_type(&drives[c])));
 
         sprintf(temp, "fdd_%02i_fn", c + 1);
-        /* Don't save ioctl:// paths */
-        if (strlen(floppyfns[c]) == 0 || strstr(floppyfns[c], "ioctl://") != NULL) {
+        if (drv->folder_image)
+            ini_section_delete_var(cat, temp);
+        else if (strlen(drv->image_path) == 0 || strstr(drv->image_path, "ioctl://") != NULL) {
             ini_section_delete_var(cat, temp);
 
-            ui_writeprot[c] = 0;
+            drv->read_only = 0;
 
             sprintf(temp, "fdd_%02i_writeprot", c + 1);
             ini_section_delete_var(cat, temp);
         } else
-            save_image_file(cat, temp, floppyfns[c]);
+            save_image_file(cat, temp, drv->image_path);
 
         sprintf(temp, "fdd_%02i_writeprot", c + 1);
         ini_section_delete_var(cat, temp);
 
         sprintf(temp, "fdd_%02i_turbo", c + 1);
-        if (fdd_get_turbo(c) == 0)
+        if (fdd_get_turbo(&drives[c]) == 0)
             ini_section_delete_var(cat, temp);
         else
-            ini_section_set_int(cat, temp, fdd_get_turbo(c));
+            ini_section_set_int(cat, temp, fdd_get_turbo(&drives[c]));
 
         sprintf(temp, "fdd_%02i_check_bpb", c + 1);
-        if (fdd_get_check_bpb(c) == 1)
+        if (fdd_get_check_bpb(&drives[c]) == 1)
             ini_section_delete_var(cat, temp);
         else
-            ini_section_set_int(cat, temp, fdd_get_check_bpb(c));
+            ini_section_set_int(cat, temp, fdd_get_check_bpb(&drives[c]));
 
         for (int i = 0; i < MAX_PREV_IMAGES; i++) {
             sprintf(temp, "fdd_%02i_image_history_%02i", c + 1, i + 1);
-            if ((fdd_image_history[c][i] == 0) || strlen(fdd_image_history[c][i]) == 0)
+            if ((drv->image_history[i] == 0) || strlen(drv->image_history[i]) == 0)
                 ini_section_delete_var(cat, temp);
             else
-                save_image_file(cat, temp, fdd_image_history[c][i]);
+                save_image_file(cat, temp, drv->image_history[i]);
         }
 
         sprintf(temp, "fdd_%02i_audio", c + 1);
 #ifndef DISABLE_FDD_AUDIO
-        int         prof          = fdd_get_audio_profile(c);
+        int         prof          = fdd_get_audio_profile(&drives[c]);
         const char *internal_name = fdd_audio_get_profile_internal_name(prof);
         if (internal_name && strcmp(internal_name, "none") != 0) {
             ini_section_set_string(cat, temp, internal_name);
@@ -4469,7 +5345,7 @@ save_floppy_and_cdrom_drives(void)
 #endif
 
         sprintf(temp, "fdd_%02i_host_device", c + 1);
-        const char *host_dev = fdd_get_host_device(c);
+        const char *host_dev = fdd_get_host_device(&drives[c]);
         if (host_dev && host_dev[0] != '\0')
             ini_section_set_string(cat, temp, host_dev);
         else
@@ -4496,6 +5372,26 @@ save_floppy_and_cdrom_drives(void)
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_int(cat, temp, cdrom[c].speed);
+
+        sprintf(temp, "cdrom_%02i_dvd_speed", c + 1);
+        if ((cdrom[c].bus_type == 0) || (cdrom[c].dvd_speed == 2) ||
+            (cdrom_get_dvd_speed(cdrom_get_type(c)) != -1))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_int(cat, temp, cdrom[c].dvd_speed);
+
+        sprintf(temp, "cdrom_%02i_hd_speed", c + 1);
+        if ((cdrom[c].bus_type == 0) || (cdrom[c].hd_speed == 1) ||
+            (cdrom_get_hd_speed(cdrom_get_type(c)) != -1))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_int(cat, temp, cdrom[c].hd_speed);
+
+        sprintf(temp, "cdrom_%02i_restricted_capacity", c + 1);
+        if ((cdrom[c].bus_type == 0) || (cdrom[c].restricted_capacity == 1))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_int(cat, temp, cdrom[c].restricted_capacity);
 
         sprintf(temp, "cdrom_%02i_type", c + 1);
         char *tn = cdrom_get_internal_name(cdrom_get_type(c));
@@ -4559,6 +5455,12 @@ save_floppy_and_cdrom_drives(void)
         else
             ini_section_set_int(cat, temp, cdrom[c].res);
 
+        sprintf(temp, "cdrom_%02i_lpt_bridge", c + 1);
+        if ((cdrom[c].bus_type != CDROM_BUS_LPT) || (cdrom[c].lpt_bridge == HDD_LPT_BPCK))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_string(cat, temp, hdd_lpt_bridge_get_internal_name(cdrom[c].lpt_bridge));
+
         sprintf(temp, "cdrom_%02i_image_path", c + 1);
         if ((cdrom[c].bus_type == 0) || (strlen(cdrom[c].image_path) == 0))
             ini_section_delete_var(cat, temp);
@@ -4591,13 +5493,13 @@ save_other_removable_devices(void)
         if (rdisk_drives[c].bus_type == 0) {
             ini_section_delete_var(cat, temp);
         } else {
-            sprintf(tmp2, "%u, %s", rdisk_drives[c].type,
+            sprintf(tmp2, "%u, %s", rdisk_type_to_config(rdisk_drives[c].type),
                     hdd_bus_to_string(rdisk_drives[c].bus_type, 1));
             ini_section_set_string(cat, temp, tmp2);
         }
 
         sprintf(temp, "rdisk_%02i_ide_channel", c + 1);
-        if (rdisk_drives[c].bus_type != RDISK_BUS_ATAPI)
+        if ((rdisk_drives[c].bus_type != RDISK_BUS_ATAPI) && (rdisk_drives[c].bus_type != RDISK_BUS_IDE))
             ini_section_delete_var(cat, temp);
         else {
             sprintf(tmp2, "%u:%u", rdisk_drives[c].ide_channel >> 1,
@@ -4626,8 +5528,14 @@ save_other_removable_devices(void)
         else
             ini_section_set_int(cat, temp, rdisk_drives[c].res);
 
+        sprintf(temp, "rdisk_%02i_lpt_bridge", c + 1);
+        if ((rdisk_drives[c].bus_type != RDISK_BUS_LPT) || (rdisk_drives[c].lpt_bridge == HDD_LPT_EPAT))
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_string(cat, temp, hdd_lpt_bridge_get_internal_name(rdisk_drives[c].lpt_bridge));
+
         sprintf(temp, "rdisk_%02i_image_path", c + 1);
-        if ((rdisk_drives[c].bus_type == 0) || (strlen(rdisk_drives[c].image_path) == 0))
+        if ((rdisk_drives[c].bus_type == 0) || (strlen(rdisk_drives[c].image_path) == 0) || rdisk_drives[c].folder_image)
             ini_section_delete_var(cat, temp);
         else
             save_image_file(cat, temp, rdisk_drives[c].image_path);
@@ -4676,7 +5584,7 @@ save_other_removable_devices(void)
         }
 
         sprintf(temp, "mo_%02i_image_path", c + 1);
-        if ((mo_drives[c].bus_type == 0) || (strlen(mo_drives[c].image_path) == 0))
+        if ((mo_drives[c].bus_type == 0) || (strlen(mo_drives[c].image_path) == 0) || mo_drives[c].folder_image)
             ini_section_delete_var(cat, temp);
         else
             save_image_file(cat, temp, mo_drives[c].image_path);
@@ -4757,15 +5665,78 @@ save_other_removable_devices(void)
         }
     }
 
+    for (c = 0; c < MD_NUM; c++) {
+        sprintf(temp, "md_%02i_parameters", c + 1);
+        if (md_drives[c].bus_type == MD_BUS_DISABLED)
+            ini_section_delete_var(cat, temp);
+        else {
+            sprintf(tmp2, "%u, %s", md_drives[c].type, hdd_bus_to_string(HDD_BUS_SCSI, 1));
+            ini_section_set_string(cat, temp, tmp2);
+        }
+
+        sprintf(temp, "md_%02i_scsi_location", c + 1);
+        if (md_drives[c].bus_type != MD_BUS_SCSI)
+            ini_section_delete_var(cat, temp);
+        else {
+            sprintf(tmp2, "%01u:%02u", md_drives[c].scsi_device_id >> 4, md_drives[c].scsi_device_id & 15);
+            ini_section_set_string(cat, temp, tmp2);
+        }
+
+        sprintf(temp, "md_%02i_image_path", c + 1);
+        if ((md_drives[c].bus_type == MD_BUS_DISABLED) || (strlen(md_drives[c].image_path) == 0))
+            ini_section_delete_var(cat, temp);
+        else
+            save_image_file(cat, temp, md_drives[c].image_path);
+
+        for (int i = 0; i < MAX_PREV_IMAGES; i++) {
+            sprintf(temp, "md_%02i_image_history_%02i", c + 1, i + 1);
+            if ((md_drives[c].image_history[i] == 0) || strlen(md_drives[c].image_history[i]) == 0)
+                ini_section_delete_var(cat, temp);
+            else
+                save_image_file(cat, temp, md_drives[c].image_history[i]);
+        }
+    }
+
     ini_delete_section_if_empty(config, cat);
 }
 
+/*
+   Save the global configuration, for the preferences and when the file was
+   just loaded. Nothing else saves it as a whole, since another instance may
+   have changed it since this one read it: a setting changed outside the
+   preferences is saved on its own with config_save_global_setting().
+ */
 void
 config_save_global(void)
 {
     save_global();                  /* Global */
 
     ini_write(global, global_cfg_path);
+}
+
+/* Save one setting of the global configuration, keeping the rest of the
+   file as it is. */
+void
+config_save_global_setting(const char *head, const char *name)
+{
+    ini_t file = ini_read(global_cfg_path);
+    const char *p;
+
+    if (file == NULL)
+        file = ini_new();
+
+    save_global();
+
+    p = ini_get_string(global, head, name, NULL);
+    if (p != NULL)
+        ini_set_string(file, head, name, p);
+    else {
+        ini_delete_var(file, head, name);
+        ini_delete_section_if_empty(file, ini_find_section(file, head));
+    }
+
+    ini_write(file, global_cfg_path);
+    ini_close(file);
 }
 
 void
@@ -4775,8 +5746,9 @@ config_save(void)
         thread_wait_mutex(config_mutex);
 
     save_general();                 /* General */
-    for (uint8_t i = 0; i < MONITORS_NUM; i++)
-        save_monitor(i);            /* Monitors */
+    save_monitor(0, &monitor_primary_settings);
+    for (monitor_config_t *entry = monitor_configs; entry; entry = entry->next)
+        save_monitor(entry->id, &entry->settings);
     save_scan_code_mappings();      /* Scan code mappings */
     save_machine();                 /* Machine */
     save_video();                   /* Video */
@@ -4784,6 +5756,7 @@ config_save(void)
     save_sound();                   /* Sound */
     save_network();                 /* Network */
     save_ports();                   /* Ports (COM & LPT) */
+    save_usb_flash_drives();        /* USB flash drives */
     save_storage_controllers();     /* Storage controllers */
     save_hard_disks();              /* Hard disks */
     save_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
@@ -4796,8 +5769,6 @@ config_save(void)
 
     ini_write(config, cfg_path);
 
-    config_save_global();
-
     if (config_mutex)
         thread_release_mutex(config_mutex);
 }
@@ -4807,3 +5778,26 @@ config_get_ini(void)
 {
     return config;
 }
+
+#ifdef USE_VFIO
+/* Save the custom ROM of a VFIO device, passed through or not. It is
+   enabled by default if there is a file. */
+void
+config_save_vfio_rom(const char *location, const char *rom_fn, int rom_enable)
+{
+    ini_section_t cat = ini_find_or_create_section(config, "VFIO");
+    char          temp[512];
+
+    snprintf(temp, sizeof(temp), "%.255s_rom_fn", location);
+    if (rom_fn[0])
+        ini_section_set_string(cat, temp, rom_fn);
+    else
+        ini_section_delete_var(cat, temp);
+
+    snprintf(temp, sizeof(temp), "%.255s_rom_enable", location);
+    if (!!rom_enable == !!rom_fn[0])
+        ini_section_delete_var(cat, temp);
+    else
+        ini_section_set_int(cat, temp, !!rom_enable);
+}
+#endif

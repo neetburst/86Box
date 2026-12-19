@@ -50,6 +50,10 @@ SettingsInput::SettingsInput(QWidget *parent)
 {
     ui->setupUi(this);
 
+    ui->comboBoxKeyRepeat->addItem(tr("Emulated keyboard"), KEYBOARD_REPEAT_EMULATED);
+    ui->comboBoxKeyRepeat->addItem(tr("Host"), KEYBOARD_REPEAT_HOST);
+    ui->comboBoxKeyRepeat->setCurrentIndex(ui->comboBoxKeyRepeat->findData(keyboard_repeat_mode));
+
     scKeyboard                      = new SettingsCompleter(ui->comboBoxKeyboard, nullptr);
     scMouse                         = new SettingsCompleter(ui->comboBoxMouse, nullptr);
     scTablet                        = new SettingsCompleter(ui->comboBoxTablet, nullptr);
@@ -76,6 +80,7 @@ SettingsInput::SettingsInput(QWidget *parent)
 SettingsInput::~SettingsInput()
 {
     delete scJoystick0;
+    delete scTablet;
 
     delete scMouse;
     delete scKeyboard;
@@ -90,6 +95,8 @@ has_joystick_state_changed(int gameport_nr, int joystick_nr)
 
     has_changed |= (joystick_state[gameport_nr][joystick_nr].plat_joystick_nr !=
                     org_joystick_state[gameport_nr][joystick_nr].plat_joystick_nr);
+    has_changed |= (joystick_state[gameport_nr][joystick_nr].creative_pad_model !=
+                    org_joystick_state[gameport_nr][joystick_nr].creative_pad_model);
 
     for (int axis_nr = 0; axis_nr < MAX_JOY_AXES; axis_nr++) {
         has_changed |= (joystick_state[gameport_nr][joystick_nr].axis_mapping[axis_nr] !=
@@ -128,7 +135,11 @@ SettingsInput::changed()
     for (int i = 0; i < 4; i++)
         has_changed |= has_joystick_state_changed(0, i);
 
-    return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) : 0;
+    if (has_changed)
+        return SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET;
+
+    /* The key repeat applies at once, without a reset. */
+    return (keyboard_repeat_mode != ui->comboBoxKeyRepeat->currentData().toInt()) ? SETTINGS_CHANGED : 0;
 }
 
 void
@@ -139,6 +150,8 @@ SettingsInput::restore()
 void
 SettingsInput::save(int soft)
 {
+    keyboard_repeat_mode = ui->comboBoxKeyRepeat->currentData().toInt();
+
     if (soft)
         return;
 
@@ -173,19 +186,27 @@ SettingsInput::onCurrentMachineChanged(int machineId)
     int c           = 0;
     int has_int_kbd = !!machine_has_flags(machineId, MACHINE_KEYBOARD);
     int has_cga_pen = Settings::settings && Settings::settings->display && !!Settings::settings->display->isLightPenUsable();
+    int has_ega_pen = Settings::settings && Settings::settings->display && !!Settings::settings->display->isEgaLightPenUsable();
 
     Models::Batch keyboardRows(keyboardModel);
-    for (int i = 0; i < keyboard_get_ndev(); ++i) {
-        const auto *dev  = keyboard_get_device(i);
+    for (const auto &keyboard : Models::Devices(keyboard_get_device, keyboard_get_internal_name, nullptr, 0)) {
+        const int   i    = keyboard.id;
+        const auto *dev  = keyboard.dev;
         int         ikbd = (i == KEYBOARD_TYPE_INTERNAL);
 
         bool pc5086_filter = (strstr(keyboard_get_internal_name(i), "ps") && machines[machineId].init == machine_xt_pc5086_init);
 
+        /* The Sony VAIO P2B-AE has PS/2 and USB keyboard ports, not AT/AX DIN ports.
+           Its logical AT-compatible keyboard controller remains present internally. */
+        if ((machines[machineId].init == machine_at_p2bae_init) &&
+            (i != KEYBOARD_TYPE_PS2) && (i != KEYBOARD_TYPE_USB))
+            continue;
+
         if ((ikbd != has_int_kbd) || !device_is_valid(dev, machineId) || pc5086_filter)
             continue;
 
-        QString name = DeviceConfig::DeviceName(dev, keyboard_get_internal_name(i), 0);
-        int     row  = keyboardRows.add(name, i);
+        const QString &name = keyboard.name;
+        int            row  = keyboardRows.add(name, i);
 
         scKeyboard->addDevice(nullptr, name);
 
@@ -210,15 +231,25 @@ SettingsInput::onCurrentMachineChanged(int machineId)
 
     selectedRow = 0;
     Models::Batch mouseRows(mouseModel);
-    for (int i = 0; i < mouse_get_ndev(); ++i) {
-        const auto *dev = mouse_get_device(i);
+    for (const auto &mouse : Models::Devices(mouse_get_device, mouse_get_internal_name, nullptr, 0)) {
+        const int   i   = mouse.id;
+        const auto *dev = mouse.dev;
         if ((i == MOUSE_TYPE_INTERNAL) && (machine_has_flags(machineId, MACHINE_MOUSE) == 0))
             continue;
 
         if (device_is_valid(dev, machineId) == 0)
             continue;
 
-        QString name = DeviceConfig::DeviceName(dev, mouse_get_internal_name(i), 0);
+        /* Sony P2B-AE: PS/2, USB and optional serial mice are possible.
+           ISA bus mice and QuickPort adapters are not on this motherboard. */
+        if (machines[machineId].init == machine_at_p2bae_init) {
+            const char *mouse_name = mouse_get_internal_name(i);
+            if (strcmp(mouse_name, "none") && strcmp(mouse_name, "ps2") &&
+                strcmp(mouse_name, "usb_mouse") && !(dev->flags & DEVICE_COM))
+                continue;
+        }
+
+        QString name = DeviceConfig::MouseName(i, machineId);
         int     row  = mouseRows.add(name, i);
 
         scMouse->addDevice(nullptr, name);
@@ -237,26 +268,23 @@ SettingsInput::onCurrentMachineChanged(int machineId)
 
     selectedRow = 0;
     Models::Batch tabletRows(tabletModel);
-    for (int i = 0; i < tablet_get_ndev(); ++i) {
-        const auto *dev = tablet_get_device(i);
+    for (const auto &tablet : Models::Devices(tablet_get_device, tablet_get_internal_name, nullptr, 0)) {
+        const int   i   = tablet.id;
+        const auto *dev = tablet.dev;
+        if ((i == TABLET_TYPE_INTERNAL) && (machine_get_tablet_device(machineId) == nullptr))
+            continue;
+
         if (device_is_valid(dev, machineId) == 0)
             continue;
 
         if (!has_cga_pen && !strcmp(tablet_get_internal_name(i), "cga_lightpen"))
             continue;
 
-        /* Allow tablet types other than the "internal device" to be chosen. */
-        QString name;
-        if (i == TABLET_TYPE_INTERNAL) {
-            const device_t *mdev = machine_get_tablet_device(machineId);
-            /* Use the device name instead of hardcoding it here. */
-            if (mdev != nullptr)
-                name = tr("Internal device (%1)").arg(QString::fromUtf8(mdev->name));
-            else
-                name = QString::fromUtf8(dev->name);
-        } else
-            name = DeviceConfig::DeviceName(dev, tablet_get_internal_name(i), 0);
-        int     row  = tabletRows.add(name, i);
+        if (!has_ega_pen && !strcmp(tablet_get_internal_name(i), "ega_lightpen"))
+            continue;
+
+        const QString &name = tablet.name;
+        int            row  = tabletRows.add(name, i);
 
         scTablet->addDevice(nullptr, name);
 
@@ -398,6 +426,18 @@ updateJoystickConfig(int type, uint8_t gameport_nr, int joystick_nr, QWidget *pa
     }
 
     joystick_state[gameport_nr][joystick_nr].plat_joystick_nr = jc.selectedDevice();
+    if (!strcmp(joystick_get_internal_name(type), "creative_cobra")) {
+        joystick_state[gameport_nr][joystick_nr].creative_pad_model = jc.selectedCreativeModel();
+        int parent_nr = joystick_nr % 2;
+        const joystick_state_t &host = joystick_state[gameport_nr][parent_nr];
+        const joystick_state_t &chained = joystick_state[gameport_nr][parent_nr + 2];
+        if (host.plat_joystick_nr && chained.plat_joystick_nr &&
+            host.creative_pad_model == CREATIVE_PAD_GAMEPAD_I)
+            QMessageBox::warning(parent, QObject::tr("GamePad configuration"),
+                                 QObject::tr("GamePad-I in slot %1 cannot host a chained controller. "
+                                             "The controller in slot %2 will not be available.")
+                                     .arg(parent_nr + 1).arg(parent_nr + 3));
+    }
     if (joystick_state[gameport_nr][joystick_nr].plat_joystick_nr) {
         for (int axis_nr = 0; axis_nr < joystick_get_axis_count(type); axis_nr++)
             joystick_state[gameport_nr][joystick_nr].axis_mapping[axis_nr] = get_axis(jc, gameport_nr, joystick_nr, axis_nr);

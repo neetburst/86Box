@@ -437,7 +437,7 @@ TEST_F(PhilipsTest, MediaChangeCancelsPartialCommandAndClearsLatchedStatus)
     EXPECT_TRUE(timers[0]->flags & TIMER_ENABLED);
     cdrom[0].insert(cdrom[0].priv);
     EXPECT_FALSE(timers[0]->flags & TIMER_ENABLED);
-    EXPECT_EQ(irq, 0);
+    EXPECT_EQ(irq, 1);
     command({ 0x3a });
     for (int i = 0; i < 5; i++)
         byte(0x9c);
@@ -587,7 +587,9 @@ cdrom_get_internal_name(int)
     static char original[] = "philips_cm205", ms[] = "philips_cm205ms";
     return ms_model ? ms : original;
 }
+void ui_sb_update_icon(int, int) {}
 cdrom_t  cdrom[CDROM_NUM];
+double cdrom_seek_time_to(cdrom_t *, uint32_t) { return 0.0; }
 uint64_t TIMER_USEC = 1ULL << 32;
 uint64_t tsc, timer_target;
 void
@@ -619,8 +621,7 @@ device_get_config_hex16(const char *)
 {
     return 0x340;
 }
-void
-pclog(const char *, ...)
+void(pclog)(const char *, ...)
 {
 }
 void

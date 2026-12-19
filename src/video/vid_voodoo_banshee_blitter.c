@@ -232,7 +232,7 @@ PLOT(voodoo_t *voodoo, int x, int y, int pat_x, int pat_y, uint8_t pattern_mask,
                     break;
 
                 voodoo->vram[addr]              = MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_8);
-                voodoo->changedvram[addr >> 12] = changeframecount;
+                voodoo->changedvram[addr >> 12] = voodoo->monitor->mon_changeframecount;
                 break;
             }
         case DST_FORMAT_COL_16_BPP:
@@ -245,7 +245,7 @@ PLOT(voodoo_t *voodoo, int x, int y, int pat_x, int pat_y, uint8_t pattern_mask,
                     break;
 
                 *(uint16_t *) &voodoo->vram[addr] = MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_16);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
+                voodoo->changedvram[addr >> 12]   = voodoo->monitor->mon_changeframecount;
                 break;
             }
         case DST_FORMAT_COL_24_BPP:
@@ -258,7 +258,7 @@ PLOT(voodoo_t *voodoo, int x, int y, int pat_x, int pat_y, uint8_t pattern_mask,
                     break;
 
                 *(uint32_t *) &voodoo->vram[addr] = (MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_32) & 0xffffff) | (dest & 0xff000000);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
+                voodoo->changedvram[addr >> 12]   = voodoo->monitor->mon_changeframecount;
                 break;
             }
         case DST_FORMAT_COL_32_BPP:
@@ -271,7 +271,7 @@ PLOT(voodoo_t *voodoo, int x, int y, int pat_x, int pat_y, uint8_t pattern_mask,
                     break;
 
                 *(uint32_t *) &voodoo->vram[addr] = MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_32);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
+                voodoo->changedvram[addr >> 12]   = voodoo->monitor->mon_changeframecount;
                 break;
             }
 
@@ -293,7 +293,7 @@ PLOT_LINE(voodoo_t *voodoo, int x, int y, UNUSED(uint8_t rop), uint32_t pattern,
                     break;
 
                 voodoo->vram[addr]              = MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_8);
-                voodoo->changedvram[addr >> 12] = changeframecount;
+                voodoo->changedvram[addr >> 12] = voodoo->monitor->mon_changeframecount;
                 break;
             }
         case DST_FORMAT_COL_16_BPP:
@@ -305,7 +305,7 @@ PLOT_LINE(voodoo_t *voodoo, int x, int y, UNUSED(uint8_t rop), uint32_t pattern,
                     break;
 
                 *(uint16_t *) &voodoo->vram[addr] = MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_16);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
+                voodoo->changedvram[addr >> 12]   = voodoo->monitor->mon_changeframecount;
                 break;
             }
         case DST_FORMAT_COL_24_BPP:
@@ -317,7 +317,7 @@ PLOT_LINE(voodoo_t *voodoo, int x, int y, UNUSED(uint8_t rop), uint32_t pattern,
                     break;
 
                 *(uint32_t *) &voodoo->vram[addr] = (MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_32) & 0xffffff) | (dest & 0xff000000);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
+                voodoo->changedvram[addr >> 12]   = voodoo->monitor->mon_changeframecount;
                 break;
             }
         case DST_FORMAT_COL_32_BPP:
@@ -329,7 +329,7 @@ PLOT_LINE(voodoo_t *voodoo, int x, int y, UNUSED(uint8_t rop), uint32_t pattern,
                     break;
 
                 *(uint32_t *) &voodoo->vram[addr] = MIX(voodoo, dest, voodoo->banshee_blt.colorFore, pattern, src_colorkey, COLORKEY_32);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
+                voodoo->changedvram[addr >> 12]   = voodoo->monitor->mon_changeframecount;
                 break;
             }
 
@@ -617,7 +617,7 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
                                      break;
 
                                 voodoo->vram[dst_addr]              = MIX(voodoo, dest, src, pattern, COLORKEY_8, COLORKEY_8);
-                                voodoo->changedvram[dst_addr >> 12] = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12] = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
                         case DST_FORMAT_COL_16_BPP:
@@ -631,7 +631,7 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
                                      break;
 
                                 *(uint16_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_16, COLORKEY_16);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12]   = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
                         case DST_FORMAT_COL_24_BPP:
@@ -645,7 +645,7 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
                                      break;
 
                                 *(uint32_t *) &voodoo->vram[dst_addr] = (MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32) & 0xffffff) | (dest & 0xff000000);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12]   = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
                         case DST_FORMAT_COL_32_BPP:
@@ -659,7 +659,7 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
                                      break;
 
                                 *(uint32_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12]   = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
 
@@ -756,7 +756,7 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
                             }
 
                         default:
-                            fatal("banshee_do_screen_to_screen_blt: unknown srcFormat %08x\n", voodoo->banshee_blt.srcFormat);
+                            bansheeblt_log("banshee_do_screen_to_screen_blt: unknown srcFormat %08x\n", voodoo->banshee_blt.srcFormat);
                     }
 
                     if ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP && (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) != SRC_FORMAT_COL_1_BPP) {
@@ -809,7 +809,7 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
                                 PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, rgbcol >> 16, src_colorkey);
                             }
                         } else
-                            fatal("banshee_do_screen_to_screen_blt: unknown dstFormat %08x\n", voodoo->banshee_blt.dstFormat);
+                            bansheeblt_log("banshee_do_screen_to_screen_blt: unknown dstFormat %08x\n", voodoo->banshee_blt.dstFormat);
                     } else {
                         if (!transparent)
                             PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, src_data, src_colorkey);
@@ -975,7 +975,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
                                     break;
 
                                 voodoo->vram[dst_addr]              = MIX(voodoo, dest, src, pattern, COLORKEY_8, COLORKEY_8);
-                                voodoo->changedvram[dst_addr >> 12] = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12] = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
                         case DST_FORMAT_COL_16_BPP:
@@ -989,7 +989,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
                                     break;
 
                                 *(uint16_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_16, COLORKEY_16);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12]   = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
                         case DST_FORMAT_COL_24_BPP:
@@ -1003,7 +1003,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
                                     break;
 
                                 *(uint32_t *) &voodoo->vram[dst_addr] = (MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32) & 0xffffff) | (*(uint32_t *) &voodoo->vram[dst_addr] & 0xff000000);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12]   = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
                         case DST_FORMAT_COL_32_BPP:
@@ -1017,7 +1017,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
                                     break;
 
                                 *(uint32_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
+                                voodoo->changedvram[dst_addr >> 12]   = voodoo->monitor->mon_changeframecount;
                                 break;
                             }
 
@@ -1106,7 +1106,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
                             }
 
                         default:
-                            fatal("banshee_do_screen_to_screen_stretch_blt: unknown srcFormat %08x\n", voodoo->banshee_blt.srcFormat);
+                            bansheeblt_log("banshee_do_screen_to_screen_stretch_blt: unknown srcFormat %08x\n", voodoo->banshee_blt.srcFormat);
                     }
 
                     if ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP && (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) != SRC_FORMAT_COL_1_BPP) {
@@ -1149,7 +1149,7 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
                                 PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, 0xFF, rgbcol >> 16, src_colorkey);
                             }
                         } else
-                            fatal("banshee_do_screen_to_screen_stretch_blt: unknown dstFormat %08x\n", voodoo->banshee_blt.dstFormat);
+                            bansheeblt_log("banshee_do_screen_to_screen_stretch_blt: unknown dstFormat %08x\n", voodoo->banshee_blt.dstFormat);
                     } else {
                         if (!transparent)
                             PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, 0xFF, src_data, src_colorkey);
@@ -1498,7 +1498,7 @@ banshee_do_2d_blit(voodoo_t *voodoo, int count, uint32_t data)
             break;
 
         default:
-            fatal("banshee_do_2d_blit: unknown command=%08x\n", voodoo->banshee_blt.command);
+            bansheeblt_log("banshee_do_2d_blit: unknown command=%08x\n", voodoo->banshee_blt.command);
     }
 }
 
@@ -1839,7 +1839,7 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
                     break;
 
                 default:
-                    fatal("launch area write, command=%08x\n", voodoo->banshee_blt.command);
+                    bansheeblt_log("launch area write, command=%08x\n", voodoo->banshee_blt.command);
             }
             break;
 
@@ -1934,6 +1934,6 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
             break;
 
         default:
-            fatal("Unknown 2D reg write %03x %08x\n", addr & 0x1fc, val);
+            bansheeblt_log("Unknown 2D reg write %03x %08x\n", addr & 0x1fc, val);
     }
 }

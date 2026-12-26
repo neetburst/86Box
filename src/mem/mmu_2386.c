@@ -171,6 +171,22 @@ mem_writel_map(uint32_t addr, uint32_t val)
 #define mmutranslate_read_2386(addr) mmutranslatereal_2386(addr,0)
 #define mmutranslate_write_2386(addr) mmutranslatereal_2386(addr,1)
 
+/* Raise the page fault; `present` is the P bit of the entry that stopped the walk. */
+static __attribute__((noinline, cold)) uint64_t
+mmu_walk_fault_2386(uint32_t addr, int rw, uint32_t present)
+{
+    uint32_t error = present & 1;
+
+    cr2 = addr;
+    if (CPL == 3)
+        error |= 4;
+    if (rw)
+        error |= 2;
+    cpu_state.abrt = ABRT_PF;
+    abrt_error     = error;
+    return 0xffffffffffffffffULL;
+}
+
 uint64_t
 mmutranslatereal_2386(uint32_t addr, int rw)
 {
@@ -179,37 +195,19 @@ mmutranslatereal_2386(uint32_t addr, int rw)
     uint32_t temp3;
     uint32_t addr2;
 
+    mmu_walk_forget();
     if (cpu_state.abrt)
         return 0xffffffffffffffffULL;
 
     addr2 = ((cr3 & ~0xfff) + ((addr >> 20) & 0xffc));
     temp = temp2 = mem_readl_map(addr2);
-    if (!(temp & 1)) {
-        cr2 = addr;
-        temp &= 1;
-        if (CPL == 3)
-            temp |= 4;
-        if (rw)
-            temp |= 2;
-        cpu_state.abrt = ABRT_PF;
-        abrt_error     = temp;
-        return 0xffffffffffffffffULL;
-    }
+    if (!(temp & 1))
+        return mmu_walk_fault_2386(addr, rw, 0);
 
     if ((temp & 0x80) && (cr4 & CR4_PSE)) {
         /*4MB page*/
-        if (((CPL == 3) && !(temp & 4) && !cpl_override) || (rw && !cpl_override && !(temp & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG))))) {
-            cr2 = addr;
-            temp &= 1;
-            if (CPL == 3)
-                temp |= 4;
-            if (rw)
-                temp |= 2;
-            cpu_state.abrt = ABRT_PF;
-            abrt_error     = temp;
-
-            return 0xffffffffffffffffULL;
-        }
+        if (((CPL == 3) && !(temp & 4) && !cpl_override) || (rw && !cpl_override && !(temp & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG)))))
+            return mmu_walk_fault_2386(addr, rw, 1);
 
         mem_writel_map(addr2, mem_readl_map(addr2) | (rw ? 0x60 : 0x20));
 
@@ -218,17 +216,10 @@ mmutranslatereal_2386(uint32_t addr, int rw)
 
     temp = mem_readl_map((temp & ~0xfff) + ((addr >> 10) & 0xffc));
     temp3 = temp & temp2;
-    if (!(temp & 1) || ((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !cpl_override && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG))))) {
-        cr2 = addr;
-        temp &= 1;
-        if (CPL == 3)
-            temp |= 4;
-        if (rw)
-            temp |= 2;
-        cpu_state.abrt = ABRT_PF;
-        abrt_error     = temp;
-        return 0xffffffffffffffffULL;
-    }
+    if (!(temp & 1))
+        return mmu_walk_fault_2386(addr, rw, 0);
+    if (((CPL == 3) && !(temp3 & 4) && !cpl_override) || (rw && !cpl_override && !(temp3 & 2) && (((CPL == 3) && !cpl_override) || ((is486 || isibm486) && (cr0 & WP_FLAG)))))
+        return mmu_walk_fault_2386(addr, rw, 1);
 
     mem_writel_map(addr2, mem_readl_map(addr2) | 0x20);
     mem_writel_map((temp2 & ~0xfff) + ((addr >> 10) & 0xffc),
@@ -245,6 +236,7 @@ mmutranslate_noabrt_2386(uint32_t addr, int rw)
     uint32_t temp3;
     uint32_t addr2;
 
+    mmu_walk_forget();
     if (cpu_state.abrt)
         return 0xffffffffffffffffULL;
 
@@ -296,6 +288,7 @@ readmembl_2386(uint32_t addr)
     addr = (uint32_t) (addr64 & rammask);
 
     map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 1);
     if (map && map->read_b)
         return map->read_b(addr, map->priv);
 
@@ -327,6 +320,7 @@ writemembl_2386(uint32_t addr, uint8_t val)
     addr = (uint32_t) (addr64 & rammask);
 
     map = write_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 1);
     if (map && map->write_b)
         map->write_b(addr, val, map->priv);
 }
@@ -351,6 +345,7 @@ readmembl_no_mmut_2386(uint32_t addr, uint32_t a64)
         addr &= rammask;
 
     map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 1);
     if (map && map->read_b)
         return map->read_b(addr, map->priv);
 
@@ -377,6 +372,7 @@ writemembl_no_mmut_2386(uint32_t addr, uint32_t a64, uint8_t val)
         addr &= rammask;
 
     map = write_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 1);
     if (map && map->write_b)
         map->write_b(addr, val, map->priv);
 }
@@ -429,6 +425,7 @@ readmemwl_2386(uint32_t addr)
     addr = addr64a[0] & rammask;
 
     map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 2);
 
     if (map && map->read_w)
         return map->read_w(addr, map->priv);
@@ -465,7 +462,7 @@ writememwl_2386(uint32_t addr, uint16_t val)
                 for (uint8_t i = 0; i < 2; i++) {
                     /* Do not translate a page that has a valid lookup, as that is by definition valid
                        and the whole purpose of the lookup is to avoid repeat identical translations. */
-                    if (!page_lookup[(addr + i) >> 12] || !page_lookup[(addr + i) >> 12]->write_b) {
+                    if (!mem_page_lookup((addr + i) >> 12) || !mem_page_lookup((addr + i) >> 12)->write_b) {
                         a          = mmutranslate_write_2386(addr + i);
                         addr64a[i] = (uint32_t) a;
 
@@ -494,6 +491,7 @@ writememwl_2386(uint32_t addr, uint16_t val)
     addr = addr64a[0] & rammask;
 
     map = write_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 2);
 
     if (map && map->write_w) {
         map->write_w(addr, val, map->priv);
@@ -541,6 +539,7 @@ readmemwl_no_mmut_2386(uint32_t addr, uint32_t *a64)
         addr &= rammask;
 
     map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 2);
 
     if (map && map->read_w)
         return map->read_w(addr, map->priv);
@@ -587,6 +586,7 @@ writememwl_no_mmut_2386(uint32_t addr, uint32_t *a64, uint16_t val)
         addr &= rammask;
 
     map = write_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 2);
 
     if (map && map->write_w) {
         map->write_w(addr, val, map->priv);
@@ -662,6 +662,7 @@ readmemll_2386(uint32_t addr)
     addr = addr64a[0] & rammask;
 
     map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 4);
 
     if (map && map->read_l)
         return map->read_l(addr, map->priv);
@@ -701,7 +702,7 @@ writememll_2386(uint32_t addr, uint32_t val)
                 for (i = 0; i < 4; i++) {
                     /* Do not translate a page that has a valid lookup, as that is by definition valid
                        and the whole purpose of the lookup is to avoid repeat identical translations. */
-                    if (!page_lookup[(addr + i) >> 12] || !page_lookup[(addr + i) >> 12]->write_b) {
+                    if (!mem_page_lookup((addr + i) >> 12) || !mem_page_lookup((addr + i) >> 12)->write_b) {
                         if (i == 0) {
                             a          = mmutranslate_write_2386(addr + i);
                             addr64a[i] = (uint32_t) a;
@@ -742,6 +743,7 @@ writememll_2386(uint32_t addr, uint32_t val)
     addr = addr64a[0] & rammask;
 
     map = write_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 4);
 
     if (map && map->write_l) {
         map->write_l(addr, val, map->priv);
@@ -795,6 +797,7 @@ readmemll_no_mmut_2386(uint32_t addr, uint32_t *a64)
         addr &= rammask;
 
     map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 4);
 
     if (map && map->read_l)
         return map->read_l(addr, map->priv);
@@ -843,6 +846,7 @@ writememll_no_mmut_2386(uint32_t addr, uint32_t *a64, uint32_t val)
         addr &= rammask;
 
     map = write_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 4);
 
     if (map && map->write_l) {
         map->write_l(addr, val, map->priv);
@@ -923,6 +927,7 @@ readmemql_2386(uint32_t addr)
     addr = addr64a[0] & rammask;
 
     map = read_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 8);
 
     if (map && map->read_l)
         return map->read_l(addr, map->priv) |
@@ -972,7 +977,7 @@ writememql_2386(uint32_t addr, uint64_t val)
                 for (i = 0; i < 8; i++) {
                     /* Do not translate a page that has a valid lookup, as that is by definition valid
                        and the whole purpose of the lookup is to avoid repeat identical translations. */
-                    if (!page_lookup[(addr + i) >> 12] || !page_lookup[(addr + i) >> 12]->write_b) {
+                    if (!mem_page_lookup((addr + i) >> 12) || !mem_page_lookup((addr + i) >> 12)->write_b) {
                         if (i == 0) {
                             a          = mmutranslate_write_2386(addr + i);
                             addr64a[i] = (uint32_t) a;
@@ -988,7 +993,7 @@ writememql_2386(uint32_t addr, uint64_t val)
                             addr64a[i] = (uint32_t) a;
                         }
 
-                        if (addr64a[i] > 0xffffffffULL)
+                        if (a > 0xffffffffULL)
                             return;
                     }
                 }
@@ -1003,14 +1008,16 @@ writememql_2386(uint32_t addr, uint64_t val)
     }
 
     if (temp_cr0 >> 31) {
-        addr64a[0] = mmutranslate_write_2386(addr);
-        if (addr64a[0] > 0xffffffffULL)
+        a = mmutranslate_write_2386(addr);
+        if (a > 0xffffffffULL)
             return;
+        addr64a[0] = (uint32_t) a;
     }
 
     addr = addr64a[0] & rammask;
 
     map = write_mapping[addr >> MEM_GRANULARITY_BITS];
+    cpu_pc98_memory_wait(addr, 8);
 
     if (map && map->write_l) {
         map->write_l(addr, val, map->priv);

@@ -15,6 +15,8 @@
 #ifndef EMU_ROM_H
 #define EMU_ROM_H
 
+#include <stddef.h>
+
 #define FLAG_INT                                  1
 #define FLAG_INV                                  2
 #define FLAG_AUX                                  4
@@ -56,9 +58,9 @@ extern void rom_write(uint32_t addr, uint8_t val, void *priv);
 extern void rom_writew(uint32_t addr, uint16_t val, void *priv);
 extern void rom_writel(uint32_t addr, uint32_t val, void *priv);
 
-extern void  asset_get_full_path(char *dest, const char *fn);
+extern void  asset_get_full_path(char *dest, size_t size, const char *fn);
 
-extern void  rom_get_full_path(char *dest, const char *fn);
+extern void  rom_get_full_path(char *dest, size_t size, const char *fn);
 
 extern FILE *asset_fopen(const char *fn, char *mode);
 extern int   asset_getfile(const char *fn, char *s, int size);
@@ -87,6 +89,8 @@ extern int bios_load_intel(const char *fn1, const char *fn2, int sz, int invert)
 
 extern int rom_init(rom_t *rom, const char *fn, uint32_t address, int size,
                     int mask, int file_offset, uint32_t flags);
+extern int rom_init_data(rom_t *rom, const uint8_t *data, uint32_t address,
+                         int size, int mask, uint32_t flags);
 extern int rom_init_oddeven(rom_t *rom, const char *fn, uint32_t address, int size,
                             int mask, int file_offset, uint32_t flags);
 extern int rom_init_interleaved(rom_t *rom, const char *fn_low,

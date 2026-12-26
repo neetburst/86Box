@@ -133,12 +133,14 @@ typedef struct m24_kbd_t {
 
     /* Mouse stuff. */
     int mouse_input_mode;
+    int buttons;
     int b;
 
     pc_timer_t send_delay_timer;
 } m24_kbd_t;
 
 typedef struct m19_vid_t {
+    struct monitor_t *monitor;
     ogc_t       ogc;
     colorplus_t colorplus;
     int         mode;
@@ -151,6 +153,7 @@ static int     key_queue_end   = 0;
 video_timings_t timing_m19_vid = { VIDEO_ISA, 8, 16, 32, 8, 16, 32 };
 
 const device_t m19_vid_device;
+const device_t m24_kbd_device;
 
 #ifdef ENABLE_XT_OLIVETTI_LOG
 int xt_olivetti_do_log = ENABLE_XT_OLIVETTI_LOG;
@@ -244,6 +247,11 @@ mm58174_start(nvr_t *nvr)
     /* Initialize the internal and chip times. */
     if (time_sync & TIME_SYNC_ENABLED) {
         /* Use the internal clock's time. */
+        if (time_keep_date) {
+            /* Keep the chip's own date. */
+            mm58174_time_get(nvr->regs, &tm);
+            nvr_time_set_date(&tm);
+        }
         nvr_time_get(&tm);
         mm58174_time_set(nvr->regs, &tm);
     } else {
@@ -403,6 +411,11 @@ mm58274_start(nvr_t *nvr)
     /* Initialize the internal and chip times. */
     if (time_sync & TIME_SYNC_ENABLED) {
         /* Use the internal clock's time. */
+        if (time_keep_date) {
+            /* Keep the chip's own date. */
+            mm58274_time_get(nvr->regs, &tm);
+            nvr_time_set_date(&tm);
+        }
         nvr_time_get(&tm);
         mm58274_time_set(nvr->regs, &tm);
     } else {
@@ -626,11 +639,7 @@ m24_kbd_write(uint16_t port, uint8_t val, void *priv)
         case 0x61:
             ppi.pb = val;
 
-            speaker_update();
-            speaker_gated  = val & 1;
-            speaker_enable = val & 2;
-            if (speaker_enable)
-                was_speaker_enable = 1;
+            speaker_set_input(val & 1, val & 2);
             pit_devs[0].set_gate(pit_devs[0].data, 2, val & 1);
             break;
 
@@ -732,14 +741,19 @@ m24_kbd_reset(void *priv)
     m24_kbd->scan[6]                      = 0x50;
 }
 
+static uint8_t
+m24_encode_delta(int delta)
+{
+    /* The M24 keyboard controller encodes negative deltas in one's complement. */
+    return (uint8_t) ((delta < 0) ? (delta - 1) : delta);
+}
+
 static int
 ms_poll(void *priv)
 {
     m24_kbd_t *m24_kbd = (m24_kbd_t *) priv;
     int        delta_x;
     int        delta_y;
-    int        o_x;
-    int        o_y;
     int        b = mouse_get_buttons_ex();
 
     if (((key_queue_end - key_queue_start) & 0xf) > 14)
@@ -760,14 +774,16 @@ ms_poll(void *priv)
         m24_kbd_adddata(m24_kbd->scan[2] | 0x80);
     m24_kbd->b = (m24_kbd->b & ~2) | (b & 2);
 
-    if (((key_queue_end - key_queue_start) & 0xf) > 14)
-        return 0xff;
+    if (m24_kbd->buttons == 3) {
+        if (((key_queue_end - key_queue_start) & 0xf) > 14)
+            return 0xff;
 
-    if ((b & 4) && !(m24_kbd->b & 4))
-        m24_kbd_adddata(m24_kbd->scan[1]);
-    if (!(b & 4) && (m24_kbd->b & 4))
-        m24_kbd_adddata(m24_kbd->scan[1] | 0x80);
-    m24_kbd->b = (m24_kbd->b & ~4) | (b & 4);
+        if ((b & 4) && !(m24_kbd->b & 4))
+            m24_kbd_adddata(m24_kbd->scan[1]);
+        if (!(b & 4) && (m24_kbd->b & 4))
+            m24_kbd_adddata(m24_kbd->scan[1] | 0x80);
+        m24_kbd->b = (m24_kbd->b & ~4) | (b & 4);
+    }
 
     if (m24_kbd->mouse_input_mode) {
         if (((key_queue_end - key_queue_start) & 0xf) > 12)
@@ -776,19 +792,13 @@ ms_poll(void *priv)
         if (!mouse_moved())
             return 0xff;
 
-        mouse_subtract_coords(&delta_x, &delta_y, &o_x, &o_y, -127, 127, 1, 0);
-
-        if ((delta_x == -127) && o_x)
-            delta_x = 0x80 | ((-delta_x) & 0x7f);
-
-        if ((delta_y == -127) && o_y)
-            delta_y = 0x80 | ((-delta_y) & 0x7f);
+        mouse_subtract_coords(&delta_x, &delta_y, NULL, NULL, -127, 127, 1, 0);
 
         m24_kbd_adddata(0xfe);
-        m24_kbd_adddata(delta_x);
-        m24_kbd_adddata(delta_y);
+        m24_kbd_adddata(m24_encode_delta(delta_x));
+        m24_kbd_adddata(m24_encode_delta(delta_y));
     } else {
-        mouse_subtract_coords(&delta_x, &delta_y, &o_x, &o_y, -127, 127, 1, 0);
+        mouse_subtract_coords(&delta_x, &delta_y, NULL, NULL, -127, 127, 0, 0);
 
         while (delta_x < -4) {
             if (((key_queue_end - key_queue_start) & 0xf) > 14)
@@ -1902,11 +1912,15 @@ m24_kbd_init(m24_kbd_t *kbd)
     if (mouse_type == MOUSE_TYPE_INTERNAL) {
         /* Tell mouse driver about our internal mouse. */
         mouse_reset();
-        mouse_set_buttons(2);
+        device_context(&m24_kbd_device);
+        kbd->buttons = (device_get_config_int("buttons") == 3) ? 3 : 2;
+        device_context_restore();
+        mouse_set_buttons(kbd->buttons);
         mouse_set_poll(ms_poll, kbd);
     }
 
     keyboard_set_table((kbd->id == 0x01) ? scancode_olivetti_m24_deluxe : scancode_olivetti_m240);
+    keyboard_set_soft_layout(KBD_SOFT_OLIVETTI);
     keyboard_set_is_amstrad(0);
 }
 
@@ -2004,6 +2018,9 @@ m19_vid_speed_changed(void *priv)
 static void
 m19_vid_init(m19_vid_t *vid)
 {
+    vid->monitor = video_monitor_pending;
+    vid->ogc.cga.monitor = vid->monitor;
+    vid->colorplus.cga.monitor = vid->monitor;
     device_context(&m19_vid_device);
 
 #if 0
@@ -2011,7 +2028,7 @@ m19_vid_init(m19_vid_t *vid)
 #endif
     vid->mode = OLIVETTI_OGC_MODE;
 
-    video_inform(VIDEO_FLAG_TYPE_CGA, &timing_m19_vid);
+    video_inform_card(NULL, &timing_m19_vid, VIDEO_FLAG_TYPE_CGA, vid->monitor);
 
 #if 0
     display_type = device_get_config_int("display_type");
@@ -2031,9 +2048,9 @@ m19_vid_init(m19_vid_t *vid)
 #endif
 
     vid->ogc.cga.rgb_type = device_get_config_int("rgb_type");
-    if (&(cga_palette) != NULL)
-        cga_palette           = (vid->ogc.cga.rgb_type << 1);
-    cgapal_rebuild();
+    if (&(*vid->monitor->mon_cga_palette) != NULL)
+        *vid->monitor->mon_cga_palette           = (vid->ogc.cga.rgb_type << 1);
+    cgapal_rebuild_monitor(vid->monitor);
     ogc_mdaattr_rebuild();
 
     /* color display */
@@ -2070,6 +2087,27 @@ m19_vid_init(m19_vid_t *vid)
     device_context_restore();
 }
 
+static const device_config_t m24_kbd_config[] = {
+    // clang-format off
+    {
+        .name           = "buttons",
+        .description    = "Buttons",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Two",   .value = 2 },
+            { .description = "Three", .value = 3 },
+            { .description = ""                  }
+        },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
 const device_t m24_kbd_device = {
     .name          = "Olivetti M24 keyboard and mouse",
     .internal_name = "m24_kbd",
@@ -2081,7 +2119,7 @@ const device_t m24_kbd_device = {
     .available     = NULL,
     .speed_changed = NULL,
     .force_redraw  = NULL,
-    .config        = NULL
+    .config        = m24_kbd_config
 };
 
 const device_config_t m19_vid_config[] = {
@@ -2207,7 +2245,7 @@ m24_read(uint16_t port, UNUSED(void *priv))
          */
         case 0x67:
             for (uint8_t i = 0; i < FDD_NUM; i++) {
-                if (fdd_get_flags(i))
+                if (fdd_get_flags(&drives[i]))
                     fdd_count++;
             }
 
@@ -2236,7 +2274,8 @@ m24_read(uint16_t port, UNUSED(void *priv))
             ret |= 0x2;
 
             /* 1 = 720 kB (3.5"), 0 = 360 kB (5.25") */
-            ret |= (fdd_doublestep_40(0) || fdd_doublestep_40(1)) ? 0x1 : 0x0;
+            ret |= (fdd_doublestep_40(&drives[0]) ||
+                    fdd_doublestep_40(&drives[1])) ? 0x1 : 0x0;
             break;
 
         default:
@@ -2259,7 +2298,7 @@ m240_read(uint16_t port, UNUSED(void *priv))
             if (ppi.pb & 0x8) {
                 /* Switches 4, 5 - floppy drives (number) */
                 for (uint8_t i = 0; i < FDD_NUM; i++) {
-                    if (fdd_get_flags(i))
+                    if (fdd_get_flags(&drives[i]))
                         fdd_count++;
                 }
                 if (!fdd_count)
@@ -2292,9 +2331,9 @@ m240_read(uint16_t port, UNUSED(void *priv))
                         0 = First drive is 5.25" (for low density drive, this means 40-track).
              */
 
-            ret = (fdd_is_hd(0) || fdd_is_hd(1)) ? 0x80 : 0x00;
-            ret |= fdd_doublestep_40(1) ? 0x40 : 0x00;
-            ret |= fdd_doublestep_40(0) ? 0x20 : 0x00;
+            ret = (fdd_is_hd(&drives[0]) || fdd_is_hd(&drives[1])) ? 0x80 : 0x00;
+            ret |= fdd_doublestep_40(&drives[1]) ? 0x40 : 0x00;
+            ret |= fdd_doublestep_40(&drives[0]) ? 0x20 : 0x00;
             break;
 
         default:

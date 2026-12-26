@@ -255,7 +255,8 @@ w837x7_write(uint16_t port, uint8_t val, void *priv)
             dev->locked = 0;
         return;
     } else if (port == 0x0251) {
-        dev->cur_reg = val;
+        /* Only the low bits are decoded, some AMI BIOSes set the high nibble. */
+        dev->cur_reg = (dev->type == W83787IF) ? val : (val & 0x0f);
         return;
     } else {
         if (dev->locked) {
@@ -444,7 +445,7 @@ w837x7_init(const device_t *info)
     dev->has_ide   = (info->local >> 16) & 0xff;
     dev->ide_start = !!(info->local & W837X7_IDE_START);
 
-    dev->fdc       = device_add(&fdc_at_winbond_device);
+    dev->fdc       = device_add_params(&fdc_at_winbond_device, (void *) FDC_FLAG_PNP);
 
     dev->uart[0]   = device_add_inst(&ns16550_device, 1);
     dev->uart[1]   = device_add_inst(&ns16550_device, 2);

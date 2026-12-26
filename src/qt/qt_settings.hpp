@@ -1,11 +1,7 @@
 #ifndef QT_SETTINGS_HPP
 #define QT_SETTINGS_HPP
 
-#include <QDialog>
-
-namespace Ui {
-class Settings;
-}
+#include "qt_pageddialog.hpp"
 
 class SettingsMachine;
 class SettingsDisplay;
@@ -18,8 +14,9 @@ class SettingsHarddisks;
 class SettingsFloppyCDROM;
 class SettingsOtherRemovable;
 class SettingsOtherPeripherals;
+class SettingsPcmcia;
 
-class Settings : public QDialog {
+class Settings : public PagedDialog {
     Q_OBJECT
 
 public:
@@ -30,8 +27,13 @@ public:
     /* What the dialog holds now, or what is saved for a page not built. */
     int currentMachine() const;
     int currentHdc(int i) const;
+    int currentFdc() const;
     int currentSoundCard(int i) const;
     int currentScsiCard(int i) const;
+    int currentNetCard(int i) const;
+    int currentUsbMsd() const;
+    int currentPcmciaCard(int s) const;
+    bool currentLptEnabled(int port) const;
 
     static Settings *settings;
 protected slots:
@@ -52,14 +54,15 @@ private:
         PAGE_FLOPPYCDROM,
         PAGE_REMOVABLE,
         PAGE_OTHER,
+        PAGE_PCMCIA,
         PAGE_COUNT
     };
 
+    void aboutToShowPage(int index) override;
     void placePage(int index, QWidget *page);
     void ensurePage(int index);
     void ensureAllPages();
 
-    Ui::Settings               *ui;
     SettingsMachine            *machine;
     SettingsDisplay            *display;
     SettingsInput              *input;
@@ -71,6 +74,7 @@ private:
     SettingsFloppyCDROM        *floppyCdrom;
     SettingsOtherRemovable     *otherRemovable;
     SettingsOtherPeripherals   *otherPeripherals;
+    SettingsPcmcia             *pcmcia;
 
     friend class SettingsMachine;
     friend class SettingsDisplay;
@@ -82,7 +86,8 @@ private:
     friend class SettingsHarddisks;
     friend class SettingsFloppyCDROM;
     friend class SettingsOtherRemovable;
-    friend class SettingsOtherPreipherals;
+    friend class SettingsOtherPeripherals;
+    friend class SettingsPcmcia;
     friend class DeviceConfig;
 };
 

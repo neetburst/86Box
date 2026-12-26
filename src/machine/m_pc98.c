@@ -1,0 +1,75 @@
+/* NEC PC-98 machine initialization. */
+
+#include <stdlib.h>
+
+#include "../device/pc98_board.h"
+#include <86box/dma.h>
+#include <86box/keyboard.h>
+#include <86box/machine.h>
+#include <86box/pic.h>
+#include <86box/plat_unused.h>
+
+void *
+pc98_mb_init(const device_t *info)
+{
+    pc98_mb_t *d = (pc98_mb_t *) calloc(1, sizeof(*d));
+    if (!d)
+        return NULL;
+
+    d->chipset   = (nec_pc98_t *) info->local;
+    d->video_dev = nec_pc98_get_video(d->chipset);
+    d->video     = pc9801_video_get_core(d->video_dev);
+    d->model     = nec_pc98_get_model(d->chipset);
+
+    /* The devices added here reset after the board, in this order. */
+    d->rtc = (pc98_rtc_t *) device_add_params(&pc98_rtc_device, (void *) (uintptr_t) d->model);
+    d->lpt = (pc98_lpt_t *) device_add_params(&lpt_pc98_device, (void *) (uintptr_t) d->model);
+
+    /* RS-232C belongs to the native 8251 at 30h/32h (COM1) and the PC-9861K
+     * board's 8251s (COM2/COM3).  Don't create unrelated 8250 ports in the
+     * later generic serial setup pass: they would install AT decoders. */
+    serial_set_next_inst(SERIAL_MAX);
+
+    pc98_switches_init(d);
+    pc98_ppi_init(d);
+
+    const uintptr_t kbd_params =
+        (pc98_has(d->model, PC98_FEAT_EXT_IO) ? PC98_KBD_CFG_486 : 0u) |
+        (pc98_has(d->model, PC98_FEAT_KBD_119) ? PC98_KBD_CFG_119 : 0u);
+    device_add_params(&keyboard_pc98_device, (void *) kbd_params);
+    d->serial = (pc98_serial_t *) device_add_params(&serial_pc98_device, (void *) (uintptr_t) d->model);
+
+    /* COM2 and COM3 are the two channels of the PC-9861K board selected
+     * with the Serial Board option. A fitted board decodes both channels,
+     * as the real one does: Windows 95's detection (SYSDETMG DetectCOM2COM3)
+     * finds the board through channel 2 and then registers channel 3 as
+     * well, with the IRQ read from its jumper bits at 0B2h. With channel 3
+     * undecoded, 0B2h read FFh, which put it on INT6 (IRQ 13) over the bus
+     * mouse. A disabled slot leaves its channel with nothing attached. */
+    const device_t *serial_board = (serial_board_type > 0 && serial_board_type < serial_board_get_ndev())
+                                       ? serial_board_get_device(serial_board_type) : NULL;
+    if ((serial_board == &pc9861k_device) && device_is_valid(serial_board, machine))
+        device_add(&pc9861k_device);
+
+    /* PC-98 interrupt/DMA decoders. The Xe10 reads FFh at 04h, 06h, 0Ch
+     * and 0Eh (MiSTer_PC9821 docs/probes/PORTS.TXT). Assume the same
+     * read behavior on the BX4. */
+    pic_init_pc98(!pc98_has(d->model, PC98_FEAT_BX4_XE10_BOARD));
+    dma_init_pc98();
+    d->dma = (pc98_dma_t *) device_add_params(&pc98_dma_device, (void *) (uintptr_t) d->model);
+    device_add_params(&pc98_artic_device, (void *) (uintptr_t) d->model);
+
+    d->pit = (pc98_pit_t *) device_add_params(&pc98_pit_device, (void *) (uintptr_t) d->model);
+    pc98_pit_set_serial(d->pit, d->serial);
+    d->fdc = (pc98_fdc_t *) device_add_params(&pc98_fdc_interface_device, (void *) (uintptr_t) d->model);
+    d->mouse = (pc98_mouse_t *) device_add_params(&mouse_pc98_device, (void *) (uintptr_t) d->model);
+    if (pc98_has(d->model, PC98_FEAT_MBCFG)) {
+        pc98_mbcfg_t *mbcfg = (pc98_mbcfg_t *) device_add_params(&pc98_mbcfg_device, (void *) (uintptr_t) d->model);
+        pc98_mbcfg_attach(mbcfg, d->fdc, d->serial, d->rtc);
+    }
+    pc98_switches_changed(d);
+
+    pc98_install_io(d);
+    pc98_mb_reset(d);
+    return d;
+}

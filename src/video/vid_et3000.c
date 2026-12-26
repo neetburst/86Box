@@ -385,7 +385,7 @@ et3000_out(uint16_t addr, uint8_t val, void *priv)
 
             if (old != val) {
                 if (svga->crtcreg < 0x0e || svga->crtcreg > 0x10) {
-                    svga->fullchange = changeframecount;
+                    svga->fullchange = svga->monitor->mon_changeframecount;
                     svga_recalctimings(svga);
                 }
             }
@@ -465,8 +465,8 @@ et3000_recalctimings(svga_t *svga)
         case 0:
         case 1:
             break;
-        case 3:
-            svga->clock = (cpuclock * (double) (1ULL << 32)) / 40000000.0;
+        case 2: /* 1024x768 interlaced */
+            svga->clock = (cpuclock * (double) (1ULL << 32)) / 44900000.0;
             break;
         case 5:
             svga->clock = (cpuclock * (double) (1ULL << 32)) / 65000000.0;
@@ -475,6 +475,10 @@ et3000_recalctimings(svga_t *svga)
             svga->clock = (cpuclock * (double) (1ULL << 32)) / 36000000.0;
             break;
     }
+
+    /* A character clock is 16 dots here. */
+    if ((svga->attrregs[0x16] & 0x10) && !(svga->gdcreg[5] & 0x60))
+        svga->clock *= 2.0;
 
     if (svga->render == svga_render_4bpp_highres)
         svga->render = svga_render_4bpp_tseng_highres;
@@ -504,7 +508,7 @@ et3000_init(const device_t *info)
 
     switch (dev->type) {
         case 0: /* ISA ET3000AX */
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_et3000_isa);
+            video_inform_card(&dev->svga.timing, &timing_et3000_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, device_get_config_int("memory") << 10,
                       et3000_recalctimings, et3000_in, et3000_out,
                       NULL, NULL);
@@ -553,7 +557,7 @@ et3000_force_redraw(void *priv)
 {
     et3000_t *dev = (et3000_t *) priv;
 
-    dev->svga.fullchange = changeframecount;
+    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
 static int

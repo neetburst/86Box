@@ -82,14 +82,62 @@ mda_out(uint16_t addr, uint8_t val, void *priv)
         mda->crtcreg = val & 31;
 }
 
+/* The dot being output, for the status register. The timer stays off on the
+   systems which use these registers with a renderer of their own. */
+static bool
+mda_video_dot(mda_t *mda)
+{
+    uint64_t remaining;
+    uint32_t dot;
+    uint32_t addr;
+    uint32_t column;
+    uint32_t cursoraddr;
+    uint8_t  chr;
+    uint8_t  attr;
+    bool     drawcursor;
+    bool     blink;
+    bool     is_fg    = false;
+    int32_t  scanline = mda->scanline;
+
+    if (!mda->dispon || mda->linepos || !mda->dispontime || !(mda->mode & MDA_MODE_VIDEO_ENABLE))
+        return false;
+
+    remaining = timer_get_remaining_u64(&mda->timer);
+    if ((remaining == 0) || (remaining > mda->dispontime))
+        return false;
+
+    dot        = (uint32_t) (((double) (mda->dispontime - remaining) * mda->crtc[MDA_CRTC_HDISP] * 9.0) / (double) mda->dispontime);
+    addr       = mda->memaddr + (dot / 9);
+    column     = dot % 9;
+    chr        = mda->vram[(addr << 1) & 0xfff];
+    attr       = mda->vram[((addr << 1) + 1) & 0xfff];
+    cursoraddr = (mda->crtc[MDA_CRTC_CURSOR_ADDR_LOW] | (mda->crtc[MDA_CRTC_CURSOR_ADDR_HIGH] << 8)) & 0x3fff;
+    drawcursor = (addr == cursoraddr) && mda->cursorvisible && mda->cursoron;
+    blink      = (mda->blink & 16) && (mda->mode & MDA_MODE_BLINK) && (attr & 0x80) && !drawcursor;
+
+    if ((mda->crtc[MDA_CRTC_INTERLACE] & 3) == 3)
+        scanline = (scanline << 1) & 7;
+
+    if ((scanline == 12) && ((attr & 7) == 1)) /* underline */
+        is_fg = true;
+    else if (column < 8)
+        is_fg = !!(fontdatm[chr + mda->fontbase][scanline] & (1 << (column ^ 7)));
+    else if ((chr & ~0x1f) == 0xc0)
+        is_fg = fontdatm[chr + mda->fontbase][scanline] & 1;
+
+    /* 16 is black. */
+    return (mda_attr_to_color_table[attr][blink][is_fg] != 16) != drawcursor;
+}
+
 uint8_t
 mda_in(uint16_t addr, void *priv)
 {
-    const mda_t *mda = (mda_t *) priv;
+    mda_t *mda = (mda_t *) priv;
 
     switch (addr) {
         case MDA_REGISTER_CRT_STATUS:
-            return mda->status | 0xF0;
+            /* Bit 3 is the video signal. There is no vertical sync bit. */
+            return mda->status | (mda_video_dot(mda) ? 0x08 : 0x00) | 0xF0;
         default:
             if (addr < MDA_REGISTER_START
                 || addr > MDA_REGISTER_CRT_STATUS) // Maintain old behaviour for printer registers, just in case
@@ -122,6 +170,15 @@ mda_read(uint32_t addr, void *priv)
     return mda->vram[addr & 0xfff];
 }
 
+/* For the memory viewer. */
+static uint8_t *
+mda_debug_ptr(uint32_t addr, UNUSED(int write), void *priv)
+{
+    mda_t *mda = (mda_t *) priv;
+
+    return &mda->vram[addr & 0xfff];
+}
+
 void
 mda_recalctimings(mda_t *mda)
 {
@@ -149,7 +206,6 @@ mda_poll(void *priv)
     int32_t  scanline_old;
     int32_t  blink;
 
-    VIDEO_MONITOR_PROLOGUE()
 
     if (!mda->linepos) {
         timer_advance_u64(&mda->timer, mda->dispofftime);
@@ -162,7 +218,7 @@ mda_poll(void *priv)
         if (mda->dispon) {
             if (mda->displine < mda->firstline) {
                 mda->firstline = mda->displine;
-                video_wait_for_buffer();
+                video_wait_for_buffer_monitor(mda->monitor);
             }
             mda->lastline = mda->displine;
 
@@ -210,9 +266,9 @@ mda_poll(void *priv)
                     for (uint32_t column = 0; column < 9; column++) {
                         if (mda->monitor_type == MDA_MONITOR_TYPE_RGBI
                             && !(mda->mode & MDA_MODE_BW)) {
-                            buffer32->line[mda->displine][(x * 9) + column] = CGAPAL_CGA_START + color_fg;
+                            mda->monitor->target_buffer->line[mda->displine][(x * 9) + column] = CGAPAL_CGA_START + color_fg;
                         } else
-                            buffer32->line[mda->displine][(x * 9) + column] = mda_attr_to_color_table[attr][blink][1];
+                            mda->monitor->target_buffer->line[mda->displine][(x * 9) + column] = mda_attr_to_color_table[attr][blink][1];
                     }
                 } else { // character
                     for (uint32_t column = 0; column < 8; column++) {
@@ -229,7 +285,7 @@ mda_poll(void *priv)
                                 font_char = CGAPAL_CGA_START + color_fg;
                         }
 
-                        buffer32->line[mda->displine][(x * 9) + column] = font_char;
+                        mda->monitor->target_buffer->line[mda->displine][(x * 9) + column] = font_char;
                     }
 
                     // these characters (C0-DF) have their background extended to their 9th column
@@ -245,15 +301,15 @@ mda_poll(void *priv)
                                 final_result = CGAPAL_CGA_START + color_fg;
                         }
 
-                        buffer32->line[mda->displine][(x * 9) + 8] = final_result;
+                        mda->monitor->target_buffer->line[mda->displine][(x * 9) + 8] = final_result;
 
                     } else {
                         if (mda->monitor_type == MDA_MONITOR_TYPE_RGBI
                             && !(mda->mode & MDA_MODE_BW)) {
-                            buffer32->line[mda->displine][(x * 9) + 8] = CGAPAL_CGA_START + color_bg;
+                            mda->monitor->target_buffer->line[mda->displine][(x * 9) + 8] = CGAPAL_CGA_START + color_bg;
 
                         } else
-                            buffer32->line[mda->displine][(x * 9) + 8] = mda_attr_to_color_table[attr][blink][0];
+                            mda->monitor->target_buffer->line[mda->displine][(x * 9) + 8] = mda_attr_to_color_table[attr][blink][0];
                     }
                 }
 
@@ -263,36 +319,29 @@ mda_poll(void *priv)
                     for (uint32_t column = 0; column < 9; column++) {
                         if (mda->monitor_type == MDA_MONITOR_TYPE_RGBI
                             && !(mda->mode & MDA_MODE_BW)) {
-                            buffer32->line[mda->displine][(x * 9) + column] ^= CGAPAL_CGA_START + color_fg;
+                            mda->monitor->target_buffer->line[mda->displine][(x * 9) + column] ^= CGAPAL_CGA_START + color_fg;
                         } else
-                            buffer32->line[mda->displine][(x * 9) + column] ^= mda_attr_to_color_table[attr][0][1];
+                            mda->monitor->target_buffer->line[mda->displine][(x * 9) + column] ^= mda_attr_to_color_table[attr][0][1];
                     }
                 }
             }
 
-            video_process_8(mda->crtc[MDA_CRTC_HDISP] * 9, mda->displine);
-            video_lightpen_check_trigger_strobe(0, mda->displine, 0, mda->firstline, (1. / (MDACONST / (cpuclock * (double) (1ULL << 32)))) * 9.0, monitor_index_global);
+            video_process_8_monitor(mda->crtc[MDA_CRTC_HDISP] * 9, mda->displine, mda->monitor);
+            video_lightpen_check_trigger_strobe(0, mda->displine, 0, mda->firstline, (1. / (MDACONST / (cpuclock * (double) (1ULL << 32)))) * 9.0, mda->monitor);
         }
         mda->scanline = scanline_old;
-        if (mda->vc == mda->crtc[MDA_CRTC_VSYNC] && !mda->scanline) {
-            mda->status |= 8;
-        }
         mda->displine++;
         if (mda->displine >= 500)
             mda->displine = 0;
     } else {
         timer_advance_u64(&mda->timer, mda->dispontime);
-        video_lightpen_hsync();
+        video_lightpen_hsync(mda->monitor);
         if (mda->dispon)
             mda->status &= ~1;
         mda->linepos = 0;
 
-        if (mda->vsynctime) {
+        if (mda->vsynctime)
             mda->vsynctime--;
-            if (!mda->vsynctime) {
-                mda->status &= ~8;
-            }
-        }
         if (mda->scanline == (mda->crtc[MDA_CRTC_CURSOR_END] & 31)
             || ((mda->crtc[MDA_CRTC_INTERLACE] & 3) == 3
                 && mda->scanline == ((mda->crtc[MDA_CRTC_CURSOR_END] & 31) >> 1))) {
@@ -336,27 +385,27 @@ mda_poll(void *priv)
                 mda->dispon    = 0;
                 mda->displine  = 0;
                 mda->vsynctime = 16;
-                video_lightpen_vsync();
+                video_lightpen_vsync(mda->monitor);
                 if (mda->crtc[MDA_CRTC_VSYNC]) {
                     uint32_t x = mda->crtc[MDA_CRTC_HDISP] * 9;
                     mda->lastline++;
-                    if ((x != xsize) || ((mda->lastline - mda->firstline) != ysize) || video_force_resize_get()) {
-                        xsize = x;
-                        ysize = mda->lastline - mda->firstline;
-                        if (xsize < 64)
-                            xsize = 656;
-                        if (ysize < 32)
-                            ysize = 200;
-                        set_screen_size(xsize, ysize);
+                    if ((x != mda->monitor->mon_xsize) || ((mda->lastline - mda->firstline) != mda->monitor->mon_ysize) || video_force_resize_get_monitor(mda->monitor)) {
+                        mda->monitor->mon_xsize = x;
+                        mda->monitor->mon_ysize = mda->lastline - mda->firstline;
+                        if (mda->monitor->mon_xsize < 64)
+                            mda->monitor->mon_xsize = 656;
+                        if (mda->monitor->mon_ysize < 32)
+                            mda->monitor->mon_ysize = 200;
+                        set_screen_size_monitor(mda->monitor->mon_xsize, mda->monitor->mon_ysize, mda->monitor);
 
-                        if (video_force_resize_get())
-                            video_force_resize_set(0);
+                        if (video_force_resize_get_monitor(mda->monitor))
+                            video_force_resize_set_monitor(0, mda->monitor);
                     }
-                    video_blit_memtoscreen(0, mda->firstline, xsize, ysize);
+                    video_blit_memtoscreen_monitor(0, mda->firstline, mda->monitor->mon_xsize, mda->monitor->mon_ysize, mda->monitor);
                     frames++;
-                    video_res_x = mda->crtc[MDA_CRTC_HDISP];
-                    video_res_y = mda->crtc[MDA_CRTC_VDISP];
-                    video_bpp   = 0;
+                    mda->monitor->mon_res_x = mda->crtc[MDA_CRTC_HDISP];
+                    mda->monitor->mon_res_y = mda->crtc[MDA_CRTC_VDISP];
+                    mda->monitor->mon_bpp   = 0;
                 }
                 mda->firstline = 1000;
                 mda->lastline  = 0;
@@ -374,12 +423,16 @@ mda_poll(void *priv)
             mda->cursorvisible = 1;
         }
     }
-    VIDEO_MONITOR_EPILOGUE();
 }
 
 void
 mda_init(mda_t *mda)
 {
+    mda->monitor = video_monitor_pending;
+
+    /* For the memory viewer; here, as machines with the card built in map
+       the same handlers. */
+    mem_debug_add(mda_read, mda_write, mda_debug_ptr);
 
     for (uint16_t attr = 0; attr < 256; attr++) {
         mda_attr_to_color_table[attr][0][0] = mda_attr_to_color_table[attr][1][0] = mda_attr_to_color_table[attr][1][1] = 16;
@@ -401,15 +454,14 @@ mda_init(mda_t *mda)
     mda_attr_to_color_table[0x80][0][1] = mda_attr_to_color_table[0x80][1][1] = 16;
     mda_attr_to_color_table[0x88][0][1] = mda_attr_to_color_table[0x88][1][1] = 16;
 
-    overscan_x = overscan_y = 0;
-    mda->monitor_index      = monitor_index_global;
+    mda->monitor->mon_overscan_x = mda->monitor->mon_overscan_y = 0;
 
     mda->monitor_type = device_get_config_int("rgb_type");
-    cga_palette       = mda->monitor_type << 1;
-    if (cga_palette > 6) {
-        cga_palette = 0;
+    *mda->monitor->mon_cga_palette       = mda->monitor_type << 1;
+    if (*mda->monitor->mon_cga_palette > 6) {
+        *mda->monitor->mon_cga_palette = 0;
     }
-    cgapal_rebuild();
+    cgapal_rebuild_monitor(mda->monitor);
 
     timer_add(&mda->timer, mda_poll, mda, 1);
 }
@@ -419,7 +471,7 @@ mda_standalone_init(UNUSED(const device_t *info))
 {
     mda_t *mda = calloc(1, sizeof(mda_t));
 
-    video_inform(VIDEO_FLAG_TYPE_MDA, &timing_mda);
+    video_inform_card(NULL, &timing_mda, VIDEO_FLAG_TYPE_MDA, video_monitor_pending);
 
     mda->vram = calloc(1, MDA_VRAM);
 

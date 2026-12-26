@@ -2,10 +2,22 @@
 #define QT_SETTINGSOTHERPERIPHERALS_HPP
 
 #include <QWidget>
+#ifdef USE_VFIO
+#    include <tuple>
+
+#    include <QHash>
+#    include <QList>
+#    include <QString>
+#endif
 
 namespace Ui {
 class SettingsOtherPeripherals;
 }
+
+#ifdef USE_VFIO
+class QProcess;
+class VFIODeviceModel;
+#endif
 
 class SettingsOtherPeripherals : public QWidget {
     Q_OBJECT
@@ -55,7 +67,7 @@ private slots:
 
 private:
     Ui::SettingsOtherPeripherals *ui;
-    int                           machineId { 0 };
+    int                           machineId { -1 };
 
     int                           memexp_cfg_changed[4]      = { 0, 0, 0, 0 };
     int                           isarom_cfg_changed[4]      = { 0, 0, 0, 0 };
@@ -65,10 +77,32 @@ private:
     int                           softpower_cfg_changed      = 0;
     bool                          softpower_card_enabled     = false;
 
+    int                           isaMemoryCards[4] = {};
+    int                           mcaMemoryCards[4] = {};
+
     SettingsCompleter            *scRTC;
 
     SettingsCompleter            *scMemExpCard[4];
     SettingsCompleter            *scIsaRomCard[4];
+
+#ifdef USE_VFIO
+    /* Location, custom ROM enabled and custom ROM file of each device to pass through. */
+    using VFIODeviceList = QList<std::tuple<QString, bool, QString>>;
+
+    void           vfioEnumerate();
+    void           vfioRestore();
+    void           vfioRequestNames();
+    void           vfioSetNames(const QHash<QString, QString> &names);
+    void           vfioUpdateControls();
+    VFIODeviceList vfioSelectedDevices() const;
+    int            vfioChanged() const;
+    void           vfioSave();
+
+    VFIODeviceModel              *vfioModel;
+    QProcess                     *vfioLspci          = nullptr;
+    bool                          vfioUpdating       = false;
+    bool                          vfioNamesRequested = false;
+#endif
 };
 
 #endif // QT_SETTINGSOTHERPERIPHERALS_HPP

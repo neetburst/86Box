@@ -25,6 +25,8 @@ extern "C" {
 #include <86box/device.h>
 #include <86box/machine.h>
 #include <86box/sound.h>
+#include <86box/ini.h>
+#include <86box/config.h>
 #include <86box/midi.h>
 #include <86box/snd_mpu401.h>
 #include <86box/snd_opl.h>
@@ -38,7 +40,9 @@ extern "C" {
 #include "qt_settings_completer.hpp"
 
 #include "qt_settingssound.hpp"
+#include "qt_util.hpp"
 #include "ui_qt_settingssound.h"
+#include "qt_fmradiodialog.hpp"
 
 SettingsSound::SettingsSound(QWidget *parent)
     : QWidget(parent)
@@ -46,6 +50,8 @@ SettingsSound::SettingsSound(QWidget *parent)
 {
     inMachineChange = true;
     ui->setupUi(this);
+    connect(ui->comboBoxAudioInputDevice, &QComboBox::currentTextChanged,
+            ui->comboBoxAudioInputDevice, &QComboBox::setToolTip);
 
     for (uint8_t i = 0; i < SOUND_CARD_MAX; ++i) {
         sound_card_cfg_changed[i] = 0;
@@ -65,7 +71,16 @@ SettingsSound::SettingsSound(QWidget *parent)
     scMidiOut              = new SettingsCompleter(ui->comboBoxMidiOut, nullptr);
     scMidiIn               = new SettingsCompleter(ui->comboBoxMidiIn, nullptr);
 
-    ui->checkBoxFloat32->setChecked(sound_is_float > 0);
+    // Wide enough for the sound cards of every machine, not only this one's.
+    {
+        QComboBox allCards;
+        for (const auto &card : Models::Devices(sound_card_getdevice, sound_card_get_internal_name, sound_card_available, 1)) {
+            if (card.available)
+                allCards.addItem(card.name);
+        }
+        for (uint8_t i = 0; i < SOUND_CARD_MAX; ++i)
+            findChild<QComboBox *>(QString("comboBoxSoundCard%1").arg(i + 1))->setMinimumWidth(allCards.sizeHint().width());
+    }
 
     // FM driver does not need to be changed with machine changes.
     {
@@ -87,77 +102,26 @@ SettingsSound::SettingsSound(QWidget *parent)
         ui->comboBoxFM->setCurrentIndex(selectedRow);
     }
 
-    /* The host's audio devices do not change with the machine: they are
-       asked for once, here. */
     {
-        // Audio Output Device
-        auto *modelAudioOut      = ui->comboBoxAudioOutputDevice->model();
-        auto  removeRowsAudioOut = modelAudioOut->rowCount();
-        int   selectedAudioRow   = 0;
+        // C/MS
+        auto *modelCMS      = ui->comboBoxCMS->model();
+        auto  removeRowsCMS = modelCMS->rowCount();
+        auto  selectedRow   = 0;
 
-        Models::Batch audioRows(modelAudioOut);
-        int audioRow = audioRows.add(tr("System Default"), QString(""));
-        if (sound_output_device[0] == '\0')
-            selectedAudioRow = audioRow - removeRowsAudioOut;
+        int rowCMS = Models::AddEntry(modelCMS, tr("SAASound (more accurate)"), 0);
+        if (!cms_legacy)
+            selectedRow = rowCMS - removeRowsCMS;
+        rowCMS = Models::AddEntry(modelCMS, tr("Legacy"), 1);
+        if (cms_legacy)
+            selectedRow = rowCMS - removeRowsCMS;
 
-        const char *devList = sound_get_output_devices();
-        if (devList != nullptr) {
-            const char *dev = devList;
-            while (*dev != '\0') {
-                QString devName = QString::fromUtf8(dev);
-                audioRow        = audioRows.add(devName, devName);
-                if (devName == QString(sound_output_device))
-                    selectedAudioRow = audioRow - removeRowsAudioOut;
-                dev += strlen(dev) + 1;
-            }
-        }
-        audioRows.commit();
-
-        modelAudioOut->removeRows(0, removeRowsAudioOut);
-        ui->comboBoxAudioOutputDevice->setCurrentIndex(-1);
-        /* Setting the index fires on_comboBoxAudioOutputDevice_currentIndexChanged,
-        which probes supported rates and populates comboBoxSampleRate. */
-        ui->comboBoxAudioOutputDevice->setCurrentIndex(selectedAudioRow);
+        modelCMS->removeRows(0, removeRowsCMS);
+        ui->comboBoxCMS->setEnabled(modelCMS->rowCount() > 0);
+        ui->comboBoxCMS->setCurrentIndex(-1);
+        ui->comboBoxCMS->setCurrentIndex(selectedRow);
     }
 
-    {
-        // Audio Input Device
-        auto *modelAudioIn      = ui->comboBoxAudioInputDevice->model();
-        auto  removeRowsAudioIn = modelAudioIn->rowCount();
-        int   selectedInputRow  = 0;
-
-        Models::Batch inputRows(modelAudioIn);
-        int inputRow = inputRows.add(tr("System Default"), QString(""));
-        if (sound_input_dev_name[0] == '\0')
-            selectedInputRow = inputRow - removeRowsAudioIn;
-
-        bool inputDevMatched = (sound_input_dev_name[0] == '\0');
-
-        const char *inDevList = sound_get_input_devices();
-        if (inDevList != nullptr) {
-            const char *dev = inDevList;
-            while (*dev != '\0') {
-                QString devName = QString::fromUtf8(dev);
-                inputRow        = inputRows.add(devName, devName);
-                if (devName == QString(sound_input_dev_name)) {
-                    selectedInputRow = inputRow - removeRowsAudioIn;
-                    inputDevMatched  = true;
-                }
-                dev += strlen(dev) + 1;
-            }
-        }
-
-        if (!inputDevMatched) {
-            inputRow         = inputRows.add(tr("%1 (not detected)").arg(QString(sound_input_dev_name)),
-                                             QString(sound_input_dev_name));
-            selectedInputRow = inputRow - removeRowsAudioIn;
-        }
-        inputRows.commit();
-
-        modelAudioIn->removeRows(0, removeRowsAudioIn);
-        ui->comboBoxAudioInputDevice->setCurrentIndex(-1);
-        ui->comboBoxAudioInputDevice->setCurrentIndex(selectedInputRow);
-    }
+    populateAudioDevices();
 
     {
         auto *modelInRate      = ui->comboBoxAudioInputRate->model();
@@ -181,12 +145,59 @@ SettingsSound::SettingsSound(QWidget *parent)
         tr("Rate the host input capture device is opened at.\n\n"
            "44100 divides evenly by SB16/AWE32 rates of 44.1/22/11 kHz."));
 
-    ui->comboBoxSampleRate->setToolTip(
-        tr("Rate the emulator mixes to the host output device."));
-
     ui->checkBoxSoundInput->setChecked(sound_input_enabled > 0);
 
+    fmRadioStations.assign(fm_radio_stations, fm_radio_stations + fm_radio_station_count);
+    ui->pushButtonFMRadio->setToolTip(
+        tr("Virtual FM radio stations received by emulated FM tuners,\n"
+           "such as the one on the 3dfx Voodoo3 3500 TV (NTSC)."));
+
     onCurrentMachineChanged(machine);
+}
+
+void
+SettingsSound::populateAudioDevices()
+{
+    const QString inName = QString(sound_input_dev_name);
+
+    {
+        // Audio Input Device
+        auto *modelAudioIn      = ui->comboBoxAudioInputDevice->model();
+        auto  removeRowsAudioIn = modelAudioIn->rowCount();
+        int   selectedInputRow  = 0;
+
+        Models::Batch inputRows(modelAudioIn);
+        int inputRow = inputRows.add(tr("System Default"), QString(""));
+        if (inName.isEmpty())
+            selectedInputRow = inputRow - removeRowsAudioIn;
+
+        bool inputDevMatched = (inName.isEmpty());
+
+        const char *inDevList = sound_backend_get_input_devices();
+        if (inDevList != nullptr) {
+            const char *dev = inDevList;
+            while (*dev != '\0') {
+                QString devName = QString::fromUtf8(dev);
+                inputRow        = inputRows.add(devName, devName);
+                if (devName == inName) {
+                    selectedInputRow = inputRow - removeRowsAudioIn;
+                    inputDevMatched  = true;
+                }
+                dev += strlen(dev) + 1;
+            }
+        }
+
+        if (!inputDevMatched) {
+            inputRow         = inputRows.add(tr("%1 (not detected)").arg(inName),
+                                             inName);
+            selectedInputRow = inputRow - removeRowsAudioIn;
+        }
+        inputRows.commit();
+
+        modelAudioIn->removeRows(0, removeRowsAudioIn);
+        ui->comboBoxAudioInputDevice->setCurrentIndex(-1);
+        ui->comboBoxAudioInputDevice->setCurrentIndex(selectedInputRow);
+    }
 }
 
 SettingsSound::~SettingsSound()
@@ -213,15 +224,15 @@ SettingsSound::changed()
     }
 
     has_changed  |= (fm_driver                  != ui->comboBoxFM->currentData().toInt());
+    has_changed  |= (cms_legacy                 != ui->comboBoxCMS->currentData().toInt());
     has_changed  |= (mpu401_standalone_enable   != (ui->checkBoxMPU401->isChecked() ? 1 : 0));
     has_changed  |= mpu401_cfg_changed;
-    has_changed  |= (sound_is_float             != (ui->checkBoxFloat32->isChecked() ? 1 : 0));
-    has_changed  |= (sound_sample_rate           != ui->comboBoxSampleRate->currentData().toInt());
 
-    soft_changed |= (QString(sound_output_device) != ui->comboBoxAudioOutputDevice->currentData().toString());
     soft_changed |= (sound_input_enabled         != (ui->checkBoxSoundInput->isChecked() ? 1 : 0));
     soft_changed |= (QString(sound_input_dev_name) != ui->comboBoxAudioInputDevice->currentData().toString());
     soft_changed |= (sb_input_rate != ui->comboBoxAudioInputRate->currentData().toInt());
+
+    soft_changed |= fmRadioStationsChanged();
 
     soft_changed |= (midi_output_device_current != ui->comboBoxMidiOut->currentData().toInt());
     soft_changed |= midi_output_device_cfg_changed;
@@ -252,16 +263,10 @@ SettingsSound::save(int soft)
 
     midi_input_device_current = ui->comboBoxMidiIn->currentData().toInt();
 
-    const bool outputMoved = (QString(sound_output_device)
-                              != ui->comboBoxAudioOutputDevice->currentData().toString());
     const bool inputMoved  = (QString(sound_input_dev_name)
                               != ui->comboBoxAudioInputDevice->currentData().toString())
                           || (sound_input_enabled != (ui->checkBoxSoundInput->isChecked() ? 1 : 0))
                           || (sb_input_rate != ui->comboBoxAudioInputRate->currentData().toInt());
-
-    QByteArray outDevName = ui->comboBoxAudioOutputDevice->currentData().toString().toUtf8();
-    strncpy(sound_output_device, outDevName.constData(), sizeof(sound_output_device) - 1);
-    sound_output_device[sizeof(sound_output_device) - 1] = '\0';
 
     sound_input_enabled = ui->checkBoxSoundInput->isChecked() ? 1 : 0;
 
@@ -273,10 +278,15 @@ SettingsSound::save(int soft)
     if (sb_input_rate != FREQ_44100 && sb_input_rate != FREQ_48000)
         sb_input_rate = FREQ_44100;
 
+    if (fmRadioStationsChanged()) {
+        fm_radio_station_count = 0;
+        for (const auto &station : fmRadioStations)
+            fm_radio_stations[fm_radio_station_count++] = station;
+        fm_radio_apply();
+    }
+
     if (soft) {
-        if (outputMoved)
-            sound_reopen_output();  
-        else if (inputMoved)
+        if (inputMoved)
             sound_reopen_input();
         return;
     }
@@ -286,13 +296,11 @@ SettingsSound::save(int soft)
         sound_card_current[i] = cbox->currentData().toInt();
     }
 
-    fm_driver = ui->comboBoxFM->currentData().toInt();
+    fm_driver  = ui->comboBoxFM->currentData().toInt();
+    cms_legacy = ui->comboBoxCMS->currentData().toInt();
 
     mpu401_standalone_enable = ui->checkBoxMPU401->isChecked() ? 1 : 0;
 
-    sound_is_float = ui->checkBoxFloat32->isChecked() ? 1 : 0;
-
-    sound_sample_rate = ui->comboBoxSampleRate->currentData().toInt();
 }
 
 static bool
@@ -310,6 +318,56 @@ allowMpu401(Ui::SettingsSound *ui)
     return true;
 }
 
+/* Lists the MIDI devices there are or, without asking the host, only the one
+   in use. */
+static void
+fillMidiList(QComboBox *box, SettingsCompleter *completer, int current, bool askHost,
+             Models::DeviceFn device, Models::NameFn internalName, Models::AvailableFn available)
+{
+    auto     *model       = box->model();
+    const int removeRows  = model->rowCount();
+    int       selectedRow = 0;
+
+    Models::Batch rows(model);
+    if (askHost) {
+        for (const auto &midi : Models::Devices(device, internalName, available, 0)) {
+            if (midi.available) {
+                int row = rows.add(midi.name, midi.id);
+                completer->addDevice(nullptr, midi.name);
+                if (midi.id == current)
+                    selectedRow = row - removeRows;
+            }
+        }
+    } else
+        rows.add(DeviceConfig::DeviceName(device(current), internalName(current), 0), current);
+    rows.commit();
+
+    model->removeRows(0, removeRows);
+    box->setEnabled(model->rowCount() > 0);
+    box->setCurrentIndex(-1);
+    box->setCurrentIndex(selectedRow);
+}
+
+/* Asking the host for its MIDI devices can take half a second, so it waits
+   until the page is looked at or saved. Until then the MIDI lists only hold
+   the devices in use. */
+void
+SettingsSound::listMidiDevices()
+{
+    if (midiListed)
+        return;
+
+    midiListed = true;
+    onCurrentMachineChanged(machineId);
+}
+
+void
+SettingsSound::showEvent(QShowEvent *event)
+{
+    listMidiDevices();
+    QWidget::showEvent(event);
+}
+
 void
 SettingsSound::onCurrentMachineChanged(const int machineId)
 {
@@ -317,7 +375,6 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
     this->machineId = machineId;
 
     int c;
-    int selectedRow;
 
     // Sound Cards
     QComboBox          *cbox[SOUND_CARD_MAX]         = { 0 };
@@ -325,6 +382,7 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
     int                 removeRows_[SOUND_CARD_MAX]  = { 0 };
     int                 selectedRows[SOUND_CARD_MAX] = { 0 };
     int                 m_has_snd                    = machine_has_flags(machineId, MACHINE_SOUND);
+    const bool          m_fixed_snd                  = machine_has_flags_64(machineId, MACHINE_SOUND_FIXED);
 
     for (uint8_t i = 0; i < SOUND_CARD_MAX; ++i) {
         scSound[i]->removeRows();
@@ -339,81 +397,52 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
     std::vector<Models::Batch> rows(models, models + SOUND_CARD_MAX);
     for (const auto &card : Models::Devices(sound_card_getdevice, sound_card_get_internal_name, sound_card_available, 1)) {
         c = card.id;
-        if (card.available && device_is_valid(card.dev, machineId)) {
-            QString name = card.name;
+        if (!card.available || !device_is_valid(card.dev, machineId))
+            continue;
 
-            for (uint8_t i = 0; i < SOUND_CARD_MAX; ++i) {
-                if ((c != 1) || ((i == 0) && m_has_snd)) {
-                    if (i == 0 && c == 1 && m_has_snd && machine_get_snd_device(machineId)) {
-                        name += QString(" (%1)").arg(DeviceConfig::DeviceName(machine_get_snd_device(machineId), machine_get_snd_device(machineId)->internal_name, 0));
-                    }
-                    int row = rows[i].add(name, c);
-                    scSound[i]->addDevice(card.dev, name);
-
-                    if (c == soundCardCurrent[i])
-                        selectedRows[i] = row - removeRows_[i];
+        for (uint8_t i = 0; i < SOUND_CARD_MAX; ++i) {
+            if (m_fixed_snd) {
+                /* Slot 1 is the machine's onboard sound and cannot be replaced. */
+                if (i == 0) {
+                    if (c != SOUND_INTERNAL)
+                        continue;
+                } else if (c == SOUND_INTERNAL) {
+                    continue;
                 }
+            } else if ((c == SOUND_INTERNAL) && ((i != 0) || !m_has_snd)) {
+                continue;
             }
+
+            QString name = card.name;
+            if (i == 0 && c == SOUND_INTERNAL && m_has_snd && machine_get_snd_device(machineId)) {
+                const QString devName = DeviceConfig::DeviceName(machine_get_snd_device(machineId), machine_get_snd_device(machineId)->internal_name, 0);
+                name += QStringLiteral(" (%1)").arg(devName);
+            }
+            int row = rows[i].add(name, c);
+            scSound[i]->addDevice(card.dev, name);
+
+            if (c == soundCardCurrent[i])
+                selectedRows[i] = row - removeRows_[i];
         }
     }
 
     for (uint8_t i = 0; i < SOUND_CARD_MAX; ++i) {
         rows[i].commit();
         models[i]->removeRows(0, removeRows_[i]);
-        cbox[i]->setEnabled(models[i]->rowCount() > 1);
+        cbox[i]->setEnabled(models[i]->rowCount() > 1 && !(m_fixed_snd && i == 0));
         cbox[i]->setCurrentIndex(-1);
         cbox[i]->setCurrentIndex(selectedRows[i]);
     }
+    if (m_fixed_snd)
+        ui->pushButtonConfigureSoundCard1->setEnabled(m_has_snd && device_has_config(machine_get_snd_device(machineId)));
 
-    // Midi Out
-    auto *model      = ui->comboBoxMidiOut->model();
-    auto  removeRows = model->rowCount();
-    selectedRow      = 0;
-
-    Models::Batch midiOutRows(model);
-    for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name,
-                                            midi_out_device_available, 0)) {
-        if (midi.available) {
-            int row = midiOutRows.add(midi.name, midi.id);
-            scMidiOut->addDevice(nullptr, midi.name);
-            if (midi.id == midiOutCurrent)
-                selectedRow = row - removeRows;
-        }
-    }
-    midiOutRows.commit();
-
-    model->removeRows(0, removeRows);
-    ui->comboBoxMidiOut->setEnabled(model->rowCount() > 0);
-    ui->comboBoxMidiOut->setCurrentIndex(-1);
-    ui->comboBoxMidiOut->setCurrentIndex(selectedRow);
-
-    // Midi In
-    model       = ui->comboBoxMidiIn->model();
-    removeRows  = model->rowCount();
-    selectedRow = 0;
-
-    Models::Batch midiInRows(model);
-    for (const auto &midi : Models::Devices(midi_in_device_getdevice, midi_in_device_get_internal_name,
-                                            midi_in_device_available, 0)) {
-        if (midi.available) {
-            int row = midiInRows.add(midi.name, midi.id);
-            scMidiIn->addDevice(nullptr, midi.name);
-            if (midi.id == midiInCurrent)
-                selectedRow = row - removeRows;
-        }
-    }
-    midiInRows.commit();
-
-    model->removeRows(0, removeRows);
-    ui->comboBoxMidiIn->setEnabled(model->rowCount() > 0);
-    ui->comboBoxMidiIn->setCurrentIndex(-1);
-    ui->comboBoxMidiIn->setCurrentIndex(selectedRow);
+    fillMidiList(ui->comboBoxMidiOut, scMidiOut, midiOutCurrent, midiListed, midi_out_device_getdevice,
+                 midi_out_device_get_internal_name, midi_out_device_available);
+    fillMidiList(ui->comboBoxMidiIn, scMidiIn, midiInCurrent, midiListed, midi_in_device_getdevice,
+                 midi_in_device_get_internal_name, midi_in_device_available);
 
     // Standalone MPU401
     ui->checkBoxMPU401->setChecked(mpu401Enabled > 0 && allowMpu401(ui));
-
-    // Float32 Sound
-    ui->checkBoxFloat32->setChecked(sound_is_float > 0);
 
     updateSoundInputEnabled();
 
@@ -557,47 +586,6 @@ SettingsSound::on_pushButtonConfigureSoundCard4_clicked()
 }
 
 void
-SettingsSound::on_comboBoxAudioOutputDevice_currentIndexChanged(int index)
-{
-    if (index < 0)
-        return;
-
-    QByteArray devName   = ui->comboBoxAudioOutputDevice->currentData().toString().toUtf8();
-    int        rates[16] = { 0 };
-    const int  count     = sound_get_device_supported_rates(devName.constData(), rates, 16);
-
-    /* Keep the current selection if it's in the new list; fall back to the
-       globally configured rate, then to the first available rate. */
-    int targetRate = ui->comboBoxSampleRate->currentData().toInt();
-    if (targetRate == 0)
-        targetRate = sound_sample_rate;
-
-    auto *modelSR       = ui->comboBoxSampleRate->model();
-    int   removeRowsSR  = modelSR->rowCount();
-    int   selectedRow   = 0;
-    bool  targetOffered = false;
-
-    Models::Batch rateRows(modelSR);
-    for (int i = 0; i < count; i++) {
-        int row = rateRows.add(tr("%1 Hz").arg(rates[i]), rates[i]);
-        if (rates[i] == targetRate) {
-            selectedRow   = row - removeRowsSR;
-            targetOffered = true;
-        }
-    }
-
-    if (!targetOffered && (targetRate > 0)) {
-        int row = rateRows.add(tr("%1 Hz (host will resample)").arg(targetRate), targetRate);
-        selectedRow = row - removeRowsSR;
-    }
-    rateRows.commit();
-
-    modelSR->removeRows(0, removeRowsSR);
-    ui->comboBoxSampleRate->setCurrentIndex(-1);
-    ui->comboBoxSampleRate->setCurrentIndex(selectedRow);
-}
-
-void
 SettingsSound::on_checkBoxSoundInput_stateChanged(int state)
 {
     (void) state;
@@ -611,7 +599,7 @@ SettingsSound::on_comboBoxMidiOut_currentIndexChanged(int index)
         return;
 
     ui->pushButtonConfigureMidiOut->setEnabled(midi_out_device_has_config(ui->comboBoxMidiOut->currentData().toInt()));
-    ui->checkBoxMPU401->setEnabled(allowMpu401(ui) && (machine_has_bus(machineId, MACHINE_BUS_ISA) || machine_has_bus(machineId, MACHINE_BUS_MCA)));
+    ui->checkBoxMPU401->setEnabled(allowMpu401(ui) && (machine_has_bus(machineId, MACHINE_BUS_ISA) || machine_has_bus(machineId, MACHINE_BUS_MCA) || machine_has_bus(machineId, MACHINE_PC98)));
     ui->pushButtonConfigureMPU401->setEnabled(allowMpu401(ui) && ui->checkBoxMPU401->isChecked());
 
     if (!inMachineChange)
@@ -631,7 +619,7 @@ SettingsSound::on_comboBoxMidiIn_currentIndexChanged(int index)
         return;
 
     ui->pushButtonConfigureMidiIn->setEnabled(midi_in_device_has_config(ui->comboBoxMidiIn->currentData().toInt()));
-    ui->checkBoxMPU401->setEnabled(allowMpu401(ui) && (machine_has_bus(machineId, MACHINE_BUS_ISA) || machine_has_bus(machineId, MACHINE_BUS_MCA)));
+    ui->checkBoxMPU401->setEnabled(allowMpu401(ui) && (machine_has_bus(machineId, MACHINE_BUS_ISA) || machine_has_bus(machineId, MACHINE_BUS_MCA) || machine_has_bus(machineId, MACHINE_PC98)));
     ui->pushButtonConfigureMPU401->setEnabled(allowMpu401(ui) && ui->checkBoxMPU401->isChecked());
 
     if (!inMachineChange)
@@ -654,8 +642,33 @@ SettingsSound::on_checkBoxMPU401_stateChanged(int state)
 void
 SettingsSound::on_pushButtonConfigureMPU401_clicked()
 {
-    if (machine_has_bus(machineId, MACHINE_BUS_MCA) > 0)
+    if (machine_has_bus(machineId, MACHINE_PC98) > 0)
+        mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&mpu401_pc98_device);
+    else if (machine_has_bus(machineId, MACHINE_BUS_MCA) > 0)
         mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&mpu401_mca_device);
     else
         mpu401_cfg_changed |= DeviceConfig::ConfigureDevice(&mpu401_device);
+}
+
+bool
+SettingsSound::fmRadioStationsChanged() const
+{
+    if (fmRadioStations.size() != static_cast<size_t>(fm_radio_station_count))
+        return true;
+    for (size_t i = 0; i < fmRadioStations.size(); ++i) {
+        const fm_radio_station_t &a = fmRadioStations[i];
+        const fm_radio_station_t &b = fm_radio_stations[i];
+        if (a.freq_khz != b.freq_khz || a.source != b.source || a.stereo != b.stereo ||
+            strcmp(a.name, b.name) || strcmp(a.path, b.path))
+            return true;
+    }
+    return false;
+}
+
+void
+SettingsSound::on_pushButtonFMRadio_clicked()
+{
+    FMRadioDialog dialog(fmRadioStations, this);
+    if (dialog.exec() == QDialog::Accepted)
+        fmRadioStations = dialog.stations();
 }

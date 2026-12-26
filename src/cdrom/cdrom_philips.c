@@ -19,7 +19,10 @@
 #include <86box/pic.h>
 #include <86box/cdrom.h>
 #include <86box/cdrom_philips.h>
+#include <86box/cdrom_cm153.h>
+#include <86box/cdrom_interface.h>
 #include <86box/timer.h>
+#include <86box/ui.h>
 
 #ifdef ENABLE_PHILIPS_CDROM_LOG
 #    define cm_log pclog
@@ -44,6 +47,8 @@ typedef struct cm250_t {
     uint32_t   lba, remaining;
     uint8_t    sector[2352];
     unsigned   data_pos, data_len;
+    const device_t *owner_device;
+    int             owner_instance;
 } cm250_t;
 
 static int
@@ -194,6 +199,7 @@ cm_stop(cm250_t *d)
     d->data_len = d->data_pos = 0;
     d->data_status            = 0;
     d->line |= 0x40;
+    ui_sb_update_icon(SB_CDROM | d->cd->id, 0);
 }
 
 static void
@@ -204,6 +210,7 @@ cm_command_done(void *priv)
     d->line |= d->toc_reply ? 0x81 : 3;
     d->toc_reply = 0;
     picint(1 << d->irq);
+    ui_sb_update_icon(SB_CDROM | d->cd->id, 0);
 }
 
 static void
@@ -214,6 +221,7 @@ cm_sector(void *priv)
     if (!d->reading || d->data_len)
         return;
     int result = 0;
+    ui_sb_update_icon(SB_CDROM | d->cd->id, 1);
     if (cm_ready(d) && d->lba < cm_capacity(d) && (!d->cd->ops->get_track_type || !(d->cd->ops->get_track_type(d->cd->local, d->lba) & CD_TRACK_AUDIO)))
         /* Type 8 in the common backend excludes Form 2. Type 0 includes all
            data forms; the explicit track check above excludes CD-DA here. */
@@ -294,7 +302,7 @@ cm_ms_execute(cm250_t *d)
             d->response[1]  = d->drive_error ? d->drive_error : d->adapter_error;
             d->response_len = 2;
             d->drive_error = d->adapter_error = d->changed = 0;
-            d->line &= ~0x10;
+            d->line &= ~0x12;
             break;
         case 0x51:
             {
@@ -461,13 +469,15 @@ cm_ms_execute(cm250_t *d)
             else if (!cm_ms_decode(p + 1, &lba) || lba >= capacity)
                 d->adapter_error = 9;
             else {
+                const double seek = (p[0] == 0x20) ? cdrom_seek_time_to(d->cd, lba) : 0.0;
+                ui_sb_update_icon(SB_CDROM | d->cd->id, 1);
                 d->lba = lba;
                 cdrom_seek(d->cd, lba, 0);
                 if (p[0] == 0x20) {
                     d->remaining = capacity - lba;
                     d->reading = d->stream_valid = 1;
                     d->line &= ~0x40;
-                    timer_on_auto(&d->sector_timer, 1000000.0 / 75.0);
+                    timer_on_auto(&d->sector_timer, seek + 1000000.0 / 75.0);
                 }
             }
             if (p[0] == 0x10)
@@ -688,13 +698,15 @@ cm_execute(cm250_t *d)
                 d->remaining = d->remaining * 100 + (p[i] >> 4) * 10 + (p[i] & 15);
             }
             if (!d->adapter_error && d->remaining) {
+                const double seek = cdrom_seek_time_to(d->cd, lba);
+                ui_sb_update_icon(SB_CDROM | d->cd->id, 1);
                 d->lba          = lba;
                 d->reading      = 1;
                 d->stream_valid = 1;
                 d->line &= ~0x40;
                 cdrom_stop(d->cd);
                 cdrom_seek(d->cd, lba, 0);
-                timer_on_auto(&d->sector_timer, 1000000.0 / 75.0);
+                timer_on_auto(&d->sector_timer, seek + 1000000.0 / 75.0);
             }
             break;
         case 0xa7:
@@ -714,6 +726,7 @@ cm_execute(cm250_t *d)
                 if (count > UINT32_MAX - d->remaining)
                     d->adapter_error = 4;
                 if (!d->adapter_error && count) {
+                    ui_sb_update_icon(SB_CDROM | d->cd->id, 1);
                     d->remaining += count;
                     d->reading = 1;
                     d->line &= ~0x40;
@@ -873,13 +886,13 @@ cm_insert(void *priv)
     cm_stop(d);
     cm_audio_stop(d);
     timer_disable(&d->command_timer);
-    picintc(1 << d->irq);
     d->packet_pos = d->response_pos = d->response_len = 0;
     d->toc_reply                                      = 0;
     d->async_pending                                  = 0;
-    d->line                                           = 0x41;
+    d->line                                           = 0x53;
     d->drive_error = d->adapter_error = 0;
     d->changed                        = 1;
+    picint(1 << d->irq);
 }
 
 static void
@@ -901,29 +914,62 @@ cm_reset(void *priv)
 }
 
 static void *
-cm_init(UNUSED(const device_t *info))
+cm_init_common(uint16_t base, int irq, const device_t *owner, int owner_instance)
 {
     cm250_t *d = calloc(1, sizeof(*d));
-    d->base    = device_get_config_hex16("base");
-    d->irq     = device_get_config_int("irq");
+    int      external = 0;
+
+    d->base          = base;
+    d->irq           = irq;
+    d->owner_device  = owner;
+    d->owner_instance = owner_instance;
+    if ((owner != NULL) && (cdrom_interface_current > 0)) {
+        const device_t *selected = cdrom_interface_get_device(cdrom_interface_current);
+        external = (selected == &philips_cm153_device) || (selected == &philips_cm250_device);
+    }
     timer_add(&d->command_timer, cm_command_done, d, 0);
     timer_add(&d->sector_timer, cm_sector, d, 0);
     for (int i = 0; i < CDROM_NUM; i++) {
-        if (cdrom[i].bus_type == CDROM_BUS_PHILIPS) {
-            d->cd                = &cdrom[i];
-            d->ms                = !strcmp(cdrom_get_internal_name(d->cd->type), "philips_cm205ms");
-            d->cd->priv          = d;
-            d->cd->insert        = cm_insert;
-            d->cd->get_volume    = cm_volume;
-            d->cd->get_channel   = cm_channel;
-            d->cd->cached_sector = d->cd->subc_sector = -1;
-            d->cd->cur_speed                          = 1;
-            break;
+        if (cdrom[i].bus_type != CDROM_BUS_PHILIPS || cdrom[i].priv != NULL)
+            continue;
+        if (owner == NULL) {
+            if (cdrom[i].interface_owner != NULL)
+                continue;
+        } else {
+            if (external || (cdrom[i].interface_owner != NULL &&
+                             (cdrom[i].interface_owner != owner ||
+                              cdrom[i].interface_owner_instance != owner_instance)))
+                continue;
         }
+        d->cd                = &cdrom[i];
+        d->ms                = !strcmp(cdrom_get_internal_name(d->cd->type), "philips_cm205ms");
+        d->cd->priv          = d;
+        d->cd->insert        = cm_insert;
+        d->cd->get_volume    = cm_volume;
+        d->cd->get_channel   = cm_channel;
+        d->cd->cached_sector = d->cd->subc_sector = -1;
+        d->cd->cur_speed                          = 1;
+        if (owner != NULL) {
+            d->cd->interface_owner          = owner;
+            d->cd->interface_owner_instance = owner_instance;
+        }
+        break;
     }
     cm_reset(d);
     io_sethandler(d->base, 8, cm_in, NULL, NULL, cm_out, NULL, NULL, d);
     return d;
+}
+
+void *
+cm_init_embedded(uint16_t base, int irq, const device_t *owner, int owner_instance)
+{
+    return cm_init_common(base, irq, owner, owner_instance);
+}
+
+static void *
+cm_init(UNUSED(const device_t *info))
+{
+    return cm_init_common(device_get_config_hex16("base"), device_get_config_int("irq"), NULL, 0);
 }
 
 static void
@@ -937,13 +983,24 @@ cm_close(void *priv)
         d->cd->insert      = NULL;
         d->cd->get_volume  = NULL;
         d->cd->get_channel = NULL;
+        if (d->cd->interface_owner == d->owner_device &&
+            d->cd->interface_owner_instance == d->owner_instance) {
+            d->cd->interface_owner          = NULL;
+            d->cd->interface_owner_instance = 0;
+        }
     }
     free(d);
 }
 
+void
+cm_embedded_close(void *priv)
+{
+    cm_close(priv);
+}
+
 static const device_config_t cm250_config[] = {
     { .name = "base", .description = "Address", .type = CONFIG_HEX16, .default_int = 0x340, .selection = { { "300H", 0x300 }, { "310H", 0x310 }, { "330H", 0x330 }, { "340H", 0x340 }, { 0 } } },
-    { .name = "irq", .description = "IRQ", .type = CONFIG_SELECTION, .default_int = 5, .selection = { { "3", 3 }, { "4", 4 }, { "5", 5 }, { "6", 6 }, { 0 } } },
+    { .name = "irq", .description = "IRQ", .type = CONFIG_SELECTION, .default_int = 5, .selection = { { "3", 3 }, { "4", 4 }, { "5", 5 }, { "6", 6 }, { "11", 11 }, { 0 } } },
     { .name = "", .type = CONFIG_END }
 };
 
